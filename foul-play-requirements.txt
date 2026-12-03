@@ -1,0 +1,5 @@
+# Foul Play's own requirements.txt, with its engine built for Gen 1
+requests==2.33.0
+websockets==14.1
+python-dateutil==2.8.0
+poke-engine==0.0.48 --config-settings="build-args=--features poke-engine/gen1 --no-default-features"

@@ -54,6 +54,28 @@ python arena.py
 
 The three built-in bots play 500 battles per pair, which takes about a minute. You get every bot's win rate. Add your own bot to `BOTS` in `arena.py` to rank it.
 
+### Battle Foul Play
+
+[Foul Play](https://github.com/pmariglia/foul-play) is a far stronger bot that searches ahead before every move. Building it needs [Rust](https://rustup.rs).
+
+```bash
+git clone https://github.com/pmariglia/foul-play
+cd foul-play
+git checkout 8f541f8
+git apply ../foul-play.patch
+python -m venv .venv
+.venv/bin/pip install -r ../foul-play-requirements.txt   # Windows: .venv\Scripts\pip
+cd ..
+```
+
+The patch teaches Foul Play the Gen 1 "Fight" button, which it does not handle yet. Then name the bots to battle:
+
+```bash
+python arena.py --bots heuristics foul-play
+```
+
+Foul Play thinks before it moves, so 500 battles against it take about 10 minutes.
+
 ## The plan
 
 - **Arena** runs battles and keeps score.
