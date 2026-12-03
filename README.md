@@ -54,6 +54,48 @@ python arena.py
 
 The three built-in bots play 500 battles per pair, which takes about a minute. You get every bot's win rate. Add your own bot to `BOTS` in `arena.py` to rank it.
 
+### Battle Foul Play
+
+[Foul Play](https://github.com/pmariglia/foul-play) is a far stronger bot that searches ahead before every move. Building it needs [Rust](https://rustup.rs).
+
+```bash
+git clone https://github.com/pmariglia/foul-play
+cd foul-play
+git checkout 8f541f8
+git apply ../foul-play.patch
+python -m venv .venv
+.venv/bin/pip install -r ../foul-play-requirements.txt   # Windows: .venv\Scripts\pip
+cd ..
+```
+
+The patch teaches Foul Play the Gen 1 "Fight" button, which it does not handle yet. Then name the bots to battle:
+
+```bash
+python arena.py --bots heuristics foul-play
+```
+
+Foul Play thinks before it moves, so 500 battles against it take about 10 minutes.
+
+## Run the Metamon models
+
+[Metamon](https://github.com/UT-Austin-RPL/metamon)'s trained models play Gen 1 OU, not random battles, so they are not in the arena yet. They need Linux, an NVIDIA GPU and Python 3.11. Newer Pythons fail.
+
+```bash
+git clone https://github.com/UT-Austin-RPL/metamon
+cd metamon
+git checkout 0a00a75
+git apply ../metamon.patch
+python3.11 -m venv .venv
+.venv/bin/pip install -e .
+.venv/bin/pip install torch==2.8.0 https://github.com/Dao-AILab/flash-attention/releases/download/v2.8.3.post2/flash_attn-2.8.3.post2+cu12torch2.8cxx11abiTRUE-cp311-cp311-linux_x86_64.whl
+export METAMON_CACHE_DIR="$PWD/../data/metamon"
+.venv/bin/python -m metamon.rl.evaluate --eval_type heuristic --agent Minikazam --total_battles 30
+```
+
+With the battle server running, the model plays 30 battles against Metamon's six built-in bots, which takes a minute or two. Use `--agent TaurosV0` for Metamon's strongest Gen 1 OU model.
+
+The patch adds an import that Metamon is missing. The second `pip install` is for TaurosV0: it needs flash-attn, which has no ready-made build for newer PyTorch.
+
 ## The plan
 
 - **Arena** runs battles and keeps score.

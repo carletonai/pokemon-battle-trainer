@@ -1,0 +1,63 @@
+diff --git a/fp/battle/state.py b/fp/battle/state.py
+index 5603abd..e498e9a 100644
+--- a/fp/battle/state.py
++++ b/fp/battle/state.py
+@@ -67,6 +67,14 @@ boost_multiplier_lookup = {
+ }
+ 
+ 
++def only_fight_is_offered(request_json) -> bool:
++    try:
++        moves = request_json[constants.ACTIVE][0][constants.MOVES]
++    except (KeyError, IndexError, TypeError):
++        return False
++    return [m[constants.ID] for m in moves] == ["fight"]
++
++
+ class Battle:
+     def __init__(self, battle_tag):
+         self.battle_tag = battle_tag
+@@ -352,6 +360,11 @@ class Battler:
+             constants.CAN_TERASTALLIZE, False
+         )
+ 
++        # gen1: an asleep, frozen or partially trapped pkmn is only offered "Fight",
++        # which is not a move. Keep the moves it already has for the search
++        if only_fight_is_offered(request_json):
++            return
++
+         # request JSON gives detailed information about the moves
+         # available to the active pkmn. Take those as the source of truth
+         self.active.moves.clear()
+diff --git a/fp/modes/base.py b/fp/modes/base.py
+index 3d2c4dc..4f6d9ef 100644
+--- a/fp/modes/base.py
++++ b/fp/modes/base.py
+@@ -6,7 +6,13 @@ import random
+ from copy import copy, deepcopy
+ 
+ from fp import constants
+-from fp.battle.state import Battle, Battler, LastUsedMove, Pokemon
++from fp.battle.state import (
++    Battle,
++    Battler,
++    LastUsedMove,
++    Pokemon,
++    only_fight_is_offered,
++)
+ from fp.config import FoulPlayConfig
+ from fp.constants import BattleType
+ from fp.data.sets import SmogonSets
+@@ -174,7 +180,11 @@ def format_decision(battle, decision):
+         elif decision.endswith("-mega"):
+             decision = decision.replace("-mega", "")
+             mega = True
+-        message = "/choose move {}".format(decision)
++        if only_fight_is_offered(battle.request_json):
++            # gen1: PokemonShowdown rejects a move by name here
++            message = "/choose move fight"
++        else:
++            message = "/choose move {}".format(decision)
+ 
+         if battle.user.active.can_mega_evo and mega:
+             message = "{} {}".format(message, constants.MEGA)
