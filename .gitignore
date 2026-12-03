@@ -4,6 +4,7 @@
 # Other people's code we clone next to ours (see README)
 /pokemon-showdown/
 /foul-play/
+/metamon/
 
 # Python
 __pycache__/
