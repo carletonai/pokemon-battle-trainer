@@ -97,7 +97,7 @@ The patch adds an import that Metamon is missing. The pinned PyTorch and the fla
 
 ## Build the fast engine
 
-The battle server plays about 2,000 turns a second, far too slow to train on. [pkmn/engine](https://github.com/pkmn/engine) plays Gen 1 hundreds of times faster. Building it needs [Zig](https://ziglang.org/download/) 0.17 and has only been tried on Linux.
+The battle server plays about 2,000 turns a second, far too slow to train on. [pkmn/engine](https://github.com/pkmn/engine) plays Gen 1 hundreds of times faster, inside Python. Building it needs [Zig](https://ziglang.org/download/) 0.17 and has only been tried on Linux.
 
 ```bash
 git clone https://github.com/pkmn/engine
@@ -106,9 +106,20 @@ git checkout 1986dd9
 git apply ../engine.patch
 zig build -Dshowdown -Dlog -Dpic -Doptimize=ReleaseFast
 cd ..
+zig cc -O2 -shared -fPIC -Iengine/zig-out/include fast_env.c engine/zig-out/lib/libpkmn-showdown.a -o libfast_env.so
 ```
 
-The patch teaches the engine the Gen 1 rules that Showdown changed in 2026: how Counter works, and the "Fight" button for sleeping and frozen Pokémon.
+The patch teaches the engine the Gen 1 rules that Showdown changed in 2026: how Counter works, and the "Fight" button for sleeping and frozen Pokémon. Then, in Python:
+
+```python
+from fast_env import FastEnv
+
+env = FastEnv(1024)                                  # 1,024 battles at once
+obs, mask = env.reset()                              # what each player sees and may do
+obs, mask, reward, done = env.step(mask.argmax(-1))  # both players take their first legal action
+```
+
+Each player sees only what Showdown would show them. `fast_env.py` explains the numbers. Its `observe` builds the same numbers from a battle on the server, so a model trained here can play there.
 
 ## The plan
 
