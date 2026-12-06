@@ -121,6 +121,14 @@ obs, mask, reward, done = env.step(mask.argmax(-1))  # both players take their f
 
 Each player sees only what Showdown would show them. `fast_env.py` explains the numbers. Its `observe` builds the same numbers from a battle on the server, so a model trained here can play there.
 
+### Check it against Showdown
+
+```bash
+python parity.py
+```
+
+Showdown plays 2,000 battles and the fast engine replays them with the same teams, random numbers and choices. After every turn, the two must agree exactly on the battle and on what each player sees and may do. It takes about half a minute. Run it after updating Showdown or the engine. `python parity.py --help` lists the bigger checks.
+
 ## The plan
 
 - **Arena** runs battles and keeps score.
