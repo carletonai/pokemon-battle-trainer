@@ -1,6 +1,8 @@
 """Gen 1 random battles for self-play, played inside Python instead of on the battle server.
 
 FastEnv plays many battles at once on pkmn/engine: see "Build the fast engine" in the README.
+View builds the same observation from what Showdown sends a player, so a model trained in
+FastEnv can play on the server.
 
 Each player sees only what Showdown would show them. An observation is 12 rows of FEATURES
 numbers. Rows 0-5 are the player's own team in team order; rows 6-11 are the opponent's Pokémon
@@ -29,6 +31,7 @@ from __future__ import annotations
 
 import ctypes
 import json
+import re
 from pathlib import Path
 
 import numpy as np
@@ -41,6 +44,7 @@ SPECIES, LEVEL, HP, MAXHP, STATUS, ASLEEP, RESTING, ACTIVE = range(8)
 MOVE, PP, STAT, BOOST = 8, 12, 16, 20
 CONFUSED, SUBSTITUTE, REFLECT, LIGHTSCREEN, RECHARGE, CHARGING, FORM, LASTMOVE = range(26, 34)
 STATUSES = ["", "slp", "psn", "brn", "frz", "par", "tox", "fnt"]
+BOOSTS = ["atk", "def", "spe", "spa", "accuracy", "evasion"]
 
 SPECIES_NAMES = ["", *DATA["species"]]  # index = number
 MOVE_NAMES = ["", *DATA["moves"]]
@@ -49,6 +53,8 @@ _MOVES = {name: i for i, name in enumerate(MOVE_NAMES)}
 _TYPES = "Normal Fighting Flying Poison Ground Rock Bug Ghost Fire Water Grass Electric Psychic Ice"
 _TYPES = [*_TYPES.split(), "Dragon"]  # in the engine's order
 _WEAK = ["Electric", "Psychic", "Water", "Ice", "Ground", "Fire"]
+_FLAGS = {"confusion": CONFUSED, "substitute": SUBSTITUTE, "reflect": REFLECT}
+_FLAGS["lightscreen"] = LIGHTSCREEN
 
 # Every set a random-battle Pokémon can have, indexed by species number then set:
 # its chance, its moves and its stats (HP, Attack, Defense, Speed, Special).
@@ -140,3 +146,208 @@ class FastEnv:
             raise RuntimeError("the engine refused a choice")
         reward = (self.result == 1).astype(np.float32) - (self.result == 2)
         return self.obs, self.mask, reward, self.result > 0
+
+
+def _id(name: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", name.lower())
+
+
+def _name(ident: str) -> str:
+    return ident.split(": ", 1)[1]
+
+
+def _details(details: str) -> tuple[int, int]:
+    """'Mr. Mime, L68' -> species number and level."""
+    species, *rest = details.split(", ")
+    return _SPECIES[_id(species)], next((int(x[1:]) for x in rest if x[0] == "L"), 100)
+
+
+def _condition(condition: str) -> tuple[int, int, int]:
+    """'207/283 par' -> HP, max HP (0 when fainted) and status."""
+    hp, _, status = condition.partition(" ")
+    hp, _, top = hp.partition("/")
+    return int(hp), int(top or 0), STATUSES.index(status)
+
+
+class _Side:
+    """What one side has shown: fast_env.c keeps the same notes from the engine's log."""
+
+    def __init__(self):
+        self.pokemon = {}  # name -> what it has shown, in order of appearance
+        self.active = None
+        self.leave()
+
+    def leave(self):
+        self.boosts = [0] * 6
+        self.flags = dict.fromkeys([*_FLAGS.values(), RECHARGE, CHARGING], 0)
+        self.form = self.lastmove = self.thawed = self.transformed = 0
+        self.mimic = set()
+
+    def write(self, row):
+        """The columns only the Pokémon in battle has."""
+        row[BOOST : BOOST + 6] = self.boosts
+        for column, value in self.flags.items():
+            row[column] = value
+        row[FORM], row[LASTMOVE] = self.form, self.lastmove
+
+
+class View:
+    """One player's observation and mask from Showdown's messages and requests.
+
+    Feed it every battle line with message() and each request with see_request(), then call
+    observation(). choice(action) is what to send back, after "/choose ".
+    """
+
+    def __init__(self):
+        self.sides = {"p1": _Side(), "p2": _Side()}
+        self.request = None
+        self.team = []  # own Pokémon's names in team order
+        self.maxhp = {}
+
+    def see_request(self, request: dict):
+        self.request = request
+        for pokemon in request["side"]["pokemon"]:
+            if not pokemon["condition"].endswith(" fnt"):
+                self.maxhp[_name(pokemon["ident"])] = _condition(pokemon["condition"])[1]
+        self.team = self.team or [_name(p["ident"]) for p in request["side"]["pokemon"]]
+
+    def message(self, line: list[str]):
+        """Takes one line of the battle, split on "|"."""
+        kind = line[1] if len(line) > 1 else ""
+        if kind == "turn":
+            self.sides["p1"].thawed = self.sides["p2"].thawed = 0
+        if len(line) < 3 or line[2][:2] not in self.sides or ": " not in line[2]:
+            return
+        side, name, rest = self.sides[line[2][:2]], _name(line[2]), line[3:]
+        tags = [x for x in rest if x.startswith("[")]
+        if kind in ("switch", "drag"):
+            if side.active and side.active["status"] == 6:
+                side.active["status"] = 2  # Toxic becomes plain poison on the bench
+            species, level = _details(rest[0])
+            new = {"species": species, "level": level, "moves": [], "asleep": 0, "resting": 0}
+            side.active = pokemon = side.pokemon.setdefault(name, new)
+            side.leave()
+            side.form = species
+            pokemon["hp"], _, pokemon["status"] = _condition(rest[1])
+            return
+        pokemon = side.pokemon.get(name)
+        if pokemon is None:
+            return
+        if kind in ("-damage", "-heal", "-sethp"):
+            pokemon["hp"], _, pokemon["status"] = _condition(rest[0])
+            if "[from] confusion" in tags:
+                side.flags[CHARGING] = 0
+        elif kind == "faint":
+            pokemon["hp"], pokemon["status"] = 0, 7
+        elif kind == "move":
+            # A move shows what the Pokémon knows unless something else chose it: Mirror Move, the
+            # second turn of a charging move, Transform, Mimic, Struggle, or thawing mid-turn
+            # (the Pokémon then uses whatever its side picked last)
+            move = _MOVES[_id(rest[0])]
+            called = any(t.startswith("[from]") for t in tags) or side.flags[CHARGING]
+            called = called or side.transformed or side.thawed or move in side.mimic
+            if not called and move != _MOVES["struggle"] and move not in pokemon["moves"]:
+                if len(pokemon["moves"]) < 4:
+                    pokemon["moves"].append(move)
+            side.lastmove, side.flags[CHARGING] = move, 0
+        elif kind == "cant":
+            if rest[0] == "slp":
+                pokemon["asleep"] += 1
+            elif rest[0] == "par":
+                side.flags[CHARGING] = 0
+            elif rest[0] in ("flinch", "recharge"):
+                side.flags[RECHARGE] = 0
+        elif kind == "-status":
+            pokemon["status"] = STATUSES.index(rest[0])
+            if rest[0] == "slp":
+                pokemon["asleep"], pokemon["resting"] = 0, int("[from] move: Rest" in tags)
+                side.flags[RECHARGE] = 0
+        elif kind == "-curestatus":
+            pokemon["status"] = pokemon["asleep"] = pokemon["resting"] = 0
+            if rest[0] == "frz":
+                side.thawed = 1
+        elif kind in ("-boost", "-unboost"):
+            if rest[0] in BOOSTS:
+                k, by = BOOSTS.index(rest[0]), int(rest[1]) * (1 if kind == "-boost" else -1)
+                side.boosts[k] = max(-6, min(6, side.boosts[k] + by))
+        elif kind == "-prepare":
+            side.flags[CHARGING] = 1
+        elif kind == "-mustrecharge":
+            side.flags[RECHARGE] = 1
+        elif kind in ("-start", "-end"):
+            what = _id(rest[0].replace("move: ", ""))
+            if what == "mimic":
+                side.mimic.add(_MOVES[_id(rest[1])])
+            elif what in _FLAGS:
+                side.flags[_FLAGS[what]] = int(kind == "-start")
+        elif kind == "-transform":
+            other = self.sides[rest[0][:2]]
+            side.transformed, side.form, side.boosts = 1, other.form, list(other.boosts)
+
+    def observation(self) -> tuple[np.ndarray, np.ndarray]:
+        obs, mask = np.zeros((TOKENS, FEATURES), np.int16), np.zeros(ACTIONS, bool)
+        request = self.request
+        me = request["side"]["id"]
+        mine, theirs = self.sides[me], self.sides["p2" if me == "p1" else "p1"]
+        active = (request.get("active") or [{}])[0]
+        switches = []
+        for pokemon in request["side"]["pokemon"]:
+            name = _name(pokemon["ident"])
+            row = obs[self.team.index(name)]
+            shown = mine.pokemon.get(name, {})
+            row[SPECIES], row[LEVEL] = _details(pokemon["details"])
+            row[HP], _, row[STATUS] = _condition(pokemon["condition"])
+            row[MAXHP] = self.maxhp[name]
+            moves = [_MOVES[m] for m in pokemon["moves"]]
+            row[MOVE : MOVE + len(moves)] = moves
+            row[STAT : STAT + 4] = [pokemon["stats"][k] for k in ("atk", "def", "spe", "spa")]
+            if not row[HP]:
+                continue
+            row[ASLEEP], row[RESTING] = shown.get("asleep", 0), shown.get("resting", 0)
+            if pokemon["active"]:
+                row[ACTIVE] = 1
+                for k, move in enumerate(active.get("moves", [])):
+                    row[PP + k] = move.get("pp", 0)
+                mine.write(row)
+            else:
+                switches.append(4 + self.team.index(name))
+        for row, pokemon in zip(obs[6:], theirs.pokemon.values()):
+            row[SPECIES], row[LEVEL] = pokemon["species"], pokemon["level"]
+            row[HP], row[MAXHP], row[STATUS] = pokemon["hp"], 100, pokemon["status"]
+            row[MOVE : MOVE + len(pokemon["moves"])] = pokemon["moves"]
+            if pokemon["hp"]:
+                row[ASLEEP], row[RESTING] = pokemon["asleep"], pokemon["resting"]
+                if pokemon is theirs.active:
+                    row[ACTIVE] = 1
+                    theirs.write(row)
+        if request.get("forceSwitch"):
+            mask[switches] = True
+        elif not request.get("wait"):
+            mask[: len(active["moves"])] = [not m.get("disabled") for m in active["moves"]]
+            if not active.get("trapped"):
+                mask[switches] = True
+        return obs, mask
+
+    def choice(self, action: int) -> str:
+        if action < 4:
+            return f"move {action + 1}"
+        order = [_name(p["ident"]) for p in self.request["side"]["pokemon"]]
+        return f"switch {order.index(self.team[action - 4]) + 1}"
+
+
+_views = {}  # per battle object: the battle, its View and how many lines the View has read
+
+
+def observe(battle) -> tuple[np.ndarray, np.ndarray, View]:
+    """Observation, mask and View for a poke-env battle.
+
+    Call it from choose_move, and answer SingleBattleOrder("/choose " + view.choice(action)).
+    """
+    for key in [key for key, (other, _, _) in _views.items() if other.finished]:
+        del _views[key]
+    _, view, read = _views.get(id(battle), (battle, View(), 0))
+    for line in battle._replay_data[read:]:
+        view.message(line)
+    _views[id(battle)] = (battle, view, len(battle._replay_data))
+    view.see_request(battle.last_request)
+    return (*view.observation(), view)
