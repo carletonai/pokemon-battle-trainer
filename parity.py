@@ -213,7 +213,8 @@ def worker(job: tuple) -> tuple:
             failure["log"] = []
             for j in range(max(0, failure["step"] - 1), failure["step"] + 1):
                 failure["log"].append(f"-- update {j}, choices {game['steps'][j]['choices']}")
-                failure["log"] += [x for x in visible(game["steps"][j]["log"], "p1") if x != "|"]
+                lines = visible(game["steps"][j]["log"], "p1")
+                failure["log"] += [x for x in lines if x.strip("|")]
             failures.append(failure)
     node.wait()
     return stats, failures

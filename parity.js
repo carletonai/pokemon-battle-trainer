@@ -167,7 +167,7 @@ function play(g, stress) {
 			battle.makeChoices(...choices.map(c => c === 'pass' ? '' : c));
 		}
 		steps.push({
-			choices, log: battle.log.filter(l => l && !l.startsWith('|t:|')),
+			choices, log: battle.log.filter(l => !l.startsWith('|t:|')),
 			seed: battle.prng.getSeed(), turn: battle.turn, state: snapshot(battle),
 			requests: battle.sides.map(s => battle.ended ? null : s.activeRequest),
 		});
