@@ -176,6 +176,7 @@ class _Side:
 
     def __init__(self):
         self.pokemon = {}  # name -> what it has shown, in order of appearance
+        self.sent = []  # the name of every Pokémon sent out, in order
         self.active = None
         self.leave()
 
@@ -196,22 +197,23 @@ class _Side:
 class View:
     """One player's observation and mask from Showdown's messages and requests.
 
-    Feed it every battle line with message() and each request with see_request(), then call
-    observation(). choice(action) is what to send back, after "/choose ".
+    Feed it the battle's lines with message(), then the request they end in with see_request(),
+    and call observation(). choice(action) is what to send back, after "/choose ".
     """
 
     def __init__(self):
         self.sides = {"p1": _Side(), "p2": _Side()}
         self.request = None
         self.team = []  # own Pokémon's names in team order
-        self.maxhp = {}
 
     def see_request(self, request: dict):
         self.request = request
-        for pokemon in request["side"]["pokemon"]:
-            if not pokemon["condition"].endswith(" fnt"):
-                self.maxhp[_name(pokemon["ident"])] = _condition(pokemon["condition"])[1]
-        self.team = self.team or [_name(p["ident"]) for p in request["side"]["pokemon"]]
+        # A request lists the team with every switch so far applied: each one swapped the
+        # Pokémon coming in with the first. Undo them, last first, for the order it started in.
+        self.team = [_name(p["ident"]) for p in request["side"]["pokemon"]]
+        for earlier in reversed(self.sides[request["side"]["id"]].sent[:-1]):
+            k = self.team.index(earlier)
+            self.team[0], self.team[k] = self.team[k], self.team[0]
 
     def message(self, line: list[str]):
         """Takes one line of the battle, split on "|"."""
@@ -228,9 +230,10 @@ class View:
             species, level = _details(rest[0])
             new = {"species": species, "level": level, "moves": [], "asleep": 0, "resting": 0}
             side.active = pokemon = side.pokemon.setdefault(name, new)
+            side.sent.append(name)
             side.leave()
             side.form = species
-            pokemon["hp"], _, pokemon["status"] = _condition(rest[1])
+            pokemon["hp"], pokemon["maxhp"], pokemon["status"] = _condition(rest[1])
             return
         pokemon = side.pokemon.get(name)
         if pokemon is None:
@@ -298,8 +301,8 @@ class View:
             row = obs[self.team.index(name)]
             shown = mine.pokemon.get(name, {})
             row[SPECIES], row[LEVEL] = _details(pokemon["details"])
-            row[HP], _, row[STATUS] = _condition(pokemon["condition"])
-            row[MAXHP] = self.maxhp[name]
+            row[HP], top, row[STATUS] = _condition(pokemon["condition"])
+            row[MAXHP] = top or shown["maxhp"]  # a fainted Pokémon's condition is just "0 fnt"
             moves = [_MOVES[m] for m in pokemon["moves"]]
             row[MOVE : MOVE + len(moves)] = moves
             row[STAT : STAT + 4] = [pokemon["stats"][k] for k in ("atk", "def", "spe", "spa")]
@@ -345,9 +348,9 @@ def observe(battle) -> tuple[np.ndarray, np.ndarray, View]:
 
     Call it from choose_move, and answer SingleBattleOrder("/choose " + view.choice(action)).
     """
+    _, view, read = _views.pop(id(battle), (battle, View(), 0))
     for key in [key for key, (other, _, _) in _views.items() if other.finished]:
         del _views[key]
-    _, view, read = _views.get(id(battle), (battle, View(), 0))
     for line in battle._replay_data[read:]:
         view.message(line)
     _views[id(battle)] = (battle, view, len(battle._replay_data))
