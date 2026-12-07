@@ -77,8 +77,8 @@ for _name, _pokemon in DATA["pokemon"].items():
 def beliefs(obs: np.ndarray) -> np.ndarray:
     """How likely each set is for each of the opponent's Pokémon, given the moves it has shown.
 
-    obs is [..., 12, FEATURES]; the result is [..., 6, MAX_SETS], lined up with SET_MOVES[species]
-    and all zeros for a Pokémon not seen yet.
+    obs is [..., 12, FEATURES], in whole numbers as FastEnv gives it; the result is
+    [..., 6, MAX_SETS], lined up with SET_MOVES[species] and all zeros for a Pokémon not seen yet.
     """
     opponent = obs[..., 6:, :]
     species = opponent[..., SPECIES, None]
