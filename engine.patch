@@ -1,5 +1,5 @@
 diff --git a/src/lib/gen1/mechanics.zig b/src/lib/gen1/mechanics.zig
-index 54e012a5..eade4b11 100644
+index 54e012a5..9baec13f 100644
 --- a/src/lib/gen1/mechanics.zig
 +++ b/src/lib/gen1/mechanics.zig
 @@ -119,6 +119,7 @@ fn selectMove(
@@ -262,7 +262,17 @@ index 54e012a5..eade4b11 100644
      incrementPP(side, player, mslot, options);
  
      if (!try canMove(battle, player, mslot, auto, false, .Metronome, residual, options)) {
-@@ -2148,30 +2237,13 @@ pub const Effects = struct {
+@@ -1642,7 +1731,8 @@ fn endTurn(battle: anytype, options: anytype) @TypeOf(options.log).Error!Result
+         return .Tie;
+     }
+ 
+-    if (pkmn.options.mod and battle.turn >= 1000) {
++    // Pokémon Showdown plays turn 1000 before it calls the tie
++    if (pkmn.options.mod and battle.turn >= @as(u16, if (showdown) 1001 else 1000)) {
+         try options.log.tie(.{});
+         return .Tie;
+     } else if (battle.turn >= 65535) {
+@@ -2148,30 +2238,13 @@ pub const Effects = struct {
              side.active.move(mslot).id == .Metronome or
              side.active.move(mslot).id == .MirrorMove);
  
@@ -296,7 +306,7 @@ index 54e012a5..eade4b11 100644
      }
  
      fn mist(battle: anytype, player: Player, options: anytype) !void {
-@@ -2456,6 +2528,9 @@ pub const Effects = struct {
+@@ -2456,6 +2529,9 @@ pub const Effects = struct {
              side.active.moves[i].pp = if (m.id != .None) 5 else 0;
          }
  
@@ -306,7 +316,7 @@ index 54e012a5..eade4b11 100644
          try options.log.transform(.{ battle.active(player), foe_ident });
      }
  
-@@ -3188,8 +3263,11 @@ pub fn choices(battle: anytype, player: Player, request: Choice.Type, out: []Cho
+@@ -3188,8 +3264,11 @@ pub fn choices(battle: anytype, player: Player, request: Choice.Type, out: []Cho
              // switching) but before you are allowed to select a move. Pokémon Showdown instead
              // either disables all other moves in the case of limited or requires you to select a
              // move normally if sleeping/frozen/bound
