@@ -107,6 +107,9 @@ def _engine_tables() -> tuple[np.ndarray, np.ndarray]:
     return np.array(species, np.int32), np.array(sets, np.int32)
 
 
+_TABLES = _engine_tables()  # fast_env.c keeps pointers to these
+
+
 class FastEnv:
     """n battles at once, both players in each.
 
@@ -123,8 +126,7 @@ class FastEnv:
             self.lib = ctypes.CDLL(str(HERE / "libfast_env.so"))
         except OSError:
             raise OSError('No libfast_env.so. See "Build the fast engine" in the README.') from None
-        self.tables = _engine_tables()  # the library keeps pointers to these
-        self.lib.fe_tables(self.tables[0].ctypes, len(self.tables[0]), self.tables[1].ctypes)
+        self.lib.fe_tables(_TABLES[0].ctypes, len(_TABLES[0]), _TABLES[1].ctypes)
         self.n = n
         self.state = np.zeros((n, self.lib.fe_size()), np.uint8)
         self.battles = self.state[:, :384]  # the engine's own bytes; [:, 368:370] is the turn
