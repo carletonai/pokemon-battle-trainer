@@ -24,7 +24,7 @@ function moveSets(d) {
 	};
 	const combo = d.comboMoves && d.comboMoves.length <= 4;
 	for (const start of combo ? [d.comboMoves, []] : [[]]) {
-		const exclusive = start.length < 4 && d.exclusiveMoves ? d.exclusiveMoves : [null];
+		const exclusive = new Set(start).size < 4 && d.exclusiveMoves ? d.exclusiveMoves : [null];
 		for (const m of exclusive) {
 			const set = new Set(start);
 			if (m) set.add(m);
