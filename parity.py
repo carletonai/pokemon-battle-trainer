@@ -261,26 +261,21 @@ def check_teams(battles: int) -> bool:
                 print("not a Showdown Pokémon:", name, moves)
                 ok = False
             species[name] += 1
-            sets[name, key] += 1
+            sets[f"{name}:{','.join(key)}"] += 1
 
-    # chi-squared tests: Pokémon against Showdown's sample, sets against their exact chances.
-    # A statistic more than four standard deviations above its mean is a difference.
+    # Chi-squared tests against Showdown's own sample. A statistic more than four standard
+    # deviations above its mean is a difference.
     n, m = sum(species.values()), sum(showdown["species"].values())
-    chi, freedom = 0.0, len(DATA["pokemon"]) - 1
-    for name in DATA["pokemon"]:
-        here, there = species[name], showdown["species"].get(name, 0)
-        chi += (here / n - there / m) ** 2 / (here + there) * n * m
     print(f"{n:,} Pokémon here, {m:,} from Showdown")
-    print(f"  how often each Pokémon is picked: chi-squared {chi:.0f}, about {freedom} expected")
-    ok &= chi < freedom + 4 * (2 * freedom) ** 0.5
-    chi, freedom = 0.0, 0
-    for name, pokemon in DATA["pokemon"].items():
-        for s in pokemon["sets"]:
-            expected = s["chance"] * species[name]
-            chi += (sets[name, tuple(sorted(s["moves"]))] - expected) ** 2 / expected
-        freedom += len(pokemon["sets"]) - 1
-    print(f"  how often each set is picked: chi-squared {chi:.0f}, about {freedom} expected")
-    ok &= chi < freedom + 4 * (2 * freedom) ** 0.5
+    tests = [("Pokémon", species, showdown["species"]), ("set", sets, showdown["sets"])]
+    for what, here, there in tests:
+        keys = here.keys() | there.keys()
+        chi, freedom = 0.0, len(keys) - 1
+        for key in keys:
+            a, b = here[key], there.get(key, 0)
+            chi += (a / n - b / m) ** 2 / (a + b) * n * m
+        print(f"  how often each {what} is picked: chi-squared {chi:.0f}, about {freedom} expected")
+        ok &= chi < freedom + 4 * (2 * freedom) ** 0.5
     print("the team builder", "matches Showdown's" if ok else "differs from Showdown's")
     return bool(ok)
 
