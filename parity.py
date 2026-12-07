@@ -189,11 +189,13 @@ def check(env: FastEnv, game: dict, stats: Counter) -> dict | None:
                 if row[SPECIES] and not chance[truth[1 - p][int(row[SPECIES])]] > 0:
                     return fail("beliefs rule out the real set", i, [p + 1, row.tolist()])
             stats["observations"] += 1
-            # RECHARGE and CHARGING are what the players were told, which can go out of date
+            # CHARGING and RECHARGE are worked out from what the players were told. CHARGING
+            # must still be right; RECHARGE can go out of date, so count how often
             hidden = int(env.battles[0, 184 * p + 160 : 184 * p + 168].view("<u8")[0])
             for row in mine[:6][mine[:6, ACTIVE] == 1]:
+                if row[CHARGING] != hidden >> VOLATILES["twoturnmove"] & 1:
+                    return fail("CHARGING", i, [p + 1, int(row[CHARGING])])
                 stats["recharge"] += int(row[RECHARGE] != hidden >> VOLATILES["mustrecharge"] & 1)
-                stats["charging"] += int(row[CHARGING] != hidden >> VOLATILES["twoturnmove"] & 1)
     return None
 
 
@@ -233,8 +235,7 @@ def check_games(first: int, games: int, flags: list) -> bool:
     games, updates, observations = stats["games"], stats["updates"], stats["observations"]
     print(f"\n{games:,} games, {updates:,} updates, {observations:,} observations")
     print(f"{len(failures):,} games differ" if failures else "everything matches Showdown")
-    recharge, charging = stats["recharge"], stats["charging"]
-    print(f"  RECHARGE was out of date in {recharge:,} of them and CHARGING in {charging:,}:")
+    print(f"  RECHARGE was out of date in {stats['recharge']:,} of them:")
     print("  a flinch cancels a recharge without telling the players")
     return not failures
 
