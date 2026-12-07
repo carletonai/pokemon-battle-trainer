@@ -83,7 +83,8 @@ const team = side => side.pokemon.map(p => ({
 
 // --stress: teams of three built around the rare interactions, so that they come up all the time.
 // A recipe is [moves player 1 must have, moves player 2 must have, options]. `frozen` starts
-// player 2's bench frozen and `passive` has player 2 switch rather than pick a move.
+// player 2's bench frozen, `passive` has player 2 switch rather than pick a move, and `late`
+// starts at turn 990, just before the turn limit.
 const has = (...moves) => set => moves.some(m => set.moves.includes(m));
 const SLEEP = ['spore', 'sleeppowder', 'hypnosis', 'lovelykiss', 'sing'];
 const FIRE = ['fireblast', 'flamethrower'];
@@ -106,6 +107,7 @@ const RECIPES = [
 	[[has(...FIRE), has('blizzard', 'icebeam')], [has('mirrormove'), has('mimic')], { frozen: true }],
 	[[has('hyperbeam')], [has('stomp', 'rollingkick', 'lowkick'), has(...SLEEP)]],
 	[[has('skyattack')], [has('thunderwave', 'glare', 'stunspore', 'bodyslam'), has('confuseray')]],
+	[[], [], { late: true, passive: true }],
 ];
 
 function stressTeam(generator, wanted, random) {
@@ -159,6 +161,7 @@ function play(g, stress) {
 				}
 				battle.makeRequest('move');  // so that the first requests show it
 			}
+			if (options.late) battle.turn = 990;
 			teams = battle.sides.map(team);
 		} else {
 			battle.makeChoices(...choices.map(c => c === 'pass' ? '' : c));

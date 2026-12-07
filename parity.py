@@ -147,6 +147,7 @@ def check(env: FastEnv, game: dict, stats: Counter) -> dict | None:
 
     env.battles[0], result[0] = engine_battle(game), 0
     lib.fe_start(state)
+    env.battles[0, 368:370].view("<u2")[:] = game["steps"][0]["turn"]  # 1, or a late start
     lib.fe_observe(state, 1, obs.ctypes, mask.ctypes)
     views = View(), View()
     for i, step in enumerate(game["steps"]):
