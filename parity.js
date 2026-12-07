@@ -10,7 +10,7 @@ const { Teams } = require(SD + '/teams');
 const { PRNG } = require(SD + '/prng');
 const FORMAT = 'gen1randombattle';
 
-// A small generator for the players' choices, separate from the battle's own.
+// A small generator for the players' choices and for seeds, separate from the battle's own.
 function mulberry(a) {
 	return () => {
 		a = (a + 0x6D2B79F5) | 0;
@@ -19,6 +19,10 @@ function mulberry(a) {
 		return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 	};
 }
+
+// Every seed is drawn from it. Showdown's generator keeps two seeds that differ by a constant in
+// step, so teams seeded [g, 1, 2, 3] and [g, 4, 5, 6] would not be independent.
+const newSeed = random => [0, 0, 0, 0].map(() => Math.floor(random() * 65536));
 
 // Showdown also uses its random numbers to break ties that have no meaning in the game, like the
 // order two handlers run in, and the engine does not. Give those draws their own generator: the
@@ -120,14 +124,14 @@ function stressTeam(generator, wanted, random) {
 function play(g, stress) {
 	const random = mulberry(g * 2654435761 >>> 0);
 	const style = g % 3;  // 0: any legal choice, 1: mostly moves, 2: almost always moves
-	const generator = Teams.getGenerator(FORMAT, [g, 11, 22, 33]);
+	const generator = Teams.getGenerator(FORMAT, newSeed(random));
 	const [want1, want2, options = {}] = stress ? RECIPES[g % RECIPES.length] : [];
 	const team1 = stress ? stressTeam(generator, want1, random) : generator.getTeam();
-	generator.setSeed([g, 44, 55, 66]);
+	generator.setSeed(newSeed(random));
 	const team2 = stress ? stressTeam(generator, want2, random) : generator.getTeam();
-	const seed = [g & 0xFFFF, (g >>> 16) & 0xFFFF, 7, 9];
+	const seed = newSeed(random);
 	const battle = new Battle({ formatid: FORMAT, seed: seed.join(','), strictChoices: true });
-	splitStreams(battle, [g, 1, 2, 3].join(','));
+	splitStreams(battle, newSeed(random).join(','));
 
 	const pick = side => {
 		const all = legal(side);
@@ -172,22 +176,20 @@ function play(g, stress) {
 }
 
 function teams(battles) {
-	const species = {}, sets = {};
-	let dittos = 0;
+	const species = {}, sets = {}, random = mulberry(1);
 	const count = (table, key) => { table[key] = (table[key] || 0) + 1; };
 	for (let b = 0; b < battles; b++) {
-		const generator = Teams.getGenerator(FORMAT, [b & 0xFFFF, b >>> 16, 5, 6]);
+		const generator = Teams.getGenerator(FORMAT, newSeed(random));
 		const both = [generator.getTeam()];
-		generator.setSeed([b & 0xFFFF, b >>> 16, 7, 8]);
+		generator.setSeed(newSeed(random));
 		both.push(generator.getTeam());
 		for (const set of both.flat()) {
 			const id = set.species.toLowerCase().replace(/[^a-z0-9]/g, '');
 			count(species, id);
 			count(sets, id + ':' + [...set.moves].sort().join());
-			if (id === 'ditto') dittos++;
 		}
 	}
-	console.log(JSON.stringify({ species, sets, dittos }));
+	console.log(JSON.stringify({ species, sets }));
 }
 
 (async () => {
