@@ -7,6 +7,9 @@
 /metamon/
 /engine/
 
+# The fast engine, built from fast_env.c (see README)
+/libfast_env.so
+
 # Python
 __pycache__/
 .venv/
