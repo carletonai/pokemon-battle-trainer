@@ -190,7 +190,7 @@ class _Side:
         """The columns only the Pokémon in battle has."""
         row[BOOST : BOOST + 6] = self.boosts
         for column, value in self.flags.items():
-            row[column] = value
+            row[column] = value & 1
         row[FORM], row[LASTMOVE] = self.form, self.lastmove
 
 
@@ -219,7 +219,9 @@ class View:
         """Takes one line of the battle, split on "|"."""
         kind = line[1] if len(line) > 1 else ""
         if kind == "turn":
-            self.sides["p1"].thawed = self.sides["p2"].thawed = 0
+            for side in self.sides.values():
+                side.thawed = 0
+                side.flags[CHARGING] &= 1  # the move did not come out: it hurt itself
         if len(line) < 3 or line[2][:2] not in self.sides or ": " not in line[2]:
             return
         side, name, rest = self.sides[line[2][:2]], _name(line[2]), line[3:]
@@ -240,8 +242,6 @@ class View:
             return
         if kind in ("-damage", "-heal", "-sethp"):
             pokemon["hp"], _, pokemon["status"] = _condition(rest[0])
-            if "[from] confusion" in tags:
-                side.flags[CHARGING] = 0
         elif kind == "faint":
             pokemon["hp"], pokemon["status"] = 0, 7
         elif kind == "move":
@@ -277,6 +277,10 @@ class View:
                 side.boosts[k] = max(-6, min(6, side.boosts[k] + by))
         elif kind == "-prepare":
             side.flags[CHARGING] = 1
+        elif kind == "-activate" and rest[0] == "confusion" and side.flags[CHARGING]:
+            # unless the move comes out now, the Pokémon hurt itself and lost it. The log does
+            # not always say which (not when the Pokémon has a Substitute)
+            side.flags[CHARGING] = 2
         elif kind == "-mustrecharge":
             side.flags[RECHARGE] = 1
         elif kind in ("-start", "-end"):

@@ -36,7 +36,8 @@ typedef struct {
 	uint8_t seen[6], count;  // seen[slot]: 1 for the first Pokémon the opponent saw, then 2...
 	uint8_t moves[6][4];     // moves it has picked in front of the opponent
 	uint8_t asleep[6];       // turns it has spent asleep since it last fell asleep
-	// the active Pokémon only, cleared when it leaves
+	// the active Pokémon only, cleared when it leaves. charging is 1 from a move's first turn
+	// until the move comes out, or 2 once confusion puts that in doubt for the turn
 	uint8_t lastmove, recharge, charging, thawed, transformed;
 	uint64_t mimic[4];       // moves it copied with Mimic, one bit each
 } Shown;
@@ -165,13 +166,13 @@ static void watch(Env *e, const uint8_t *p) {
 			p += arg == 5 ? 3 : 2;
 			break;
 		case L_TURN:
-			e->shown[0].thawed = e->shown[1].thawed = 0;
+			for (int i = 0; i < 2; i++) {
+				e->shown[i].thawed = 0;
+				e->shown[i].charging &= 1;  // the move did not come out: it hurt itself
+			}
 			p += 2;
 			break;
-		case L_DAMAGE:
-			if (p[6] == 3) s->charging = 0;  // hurt itself in confusion
-			p += p[6] == 5 ? 8 : 7;
-			break;
+		case L_DAMAGE: p += p[6] == 5 ? 8 : 7; break;
 		case L_HEAL: p += p[6] == 2 ? 8 : 7; break;
 		case L_STATUS:
 			if (arg & SLP) s->asleep[slot] = s->recharge = 0;
@@ -189,7 +190,12 @@ static void watch(Env *e, const uint8_t *p) {
 			p += arg == 9 ? 4 : arg >= 10 ? 3 : 2;
 			break;
 		case L_TRANSFORM: s->transformed = 1, p += 2; break;
-		case L_ACTIVATE: p += arg == 15 ? 3 : 2; break;
+		case L_ACTIVATE:
+			// confused: unless the move comes out now, the Pokémon hurt itself and lost it.
+			// The log does not always say which (not when the Pokémon has a Substitute)
+			if (arg == 1 && s->charging) s->charging = 2;
+			p += arg == 15 ? 3 : 2;
+			break;
 		case L_BOOST: p += 3; break;
 		case L_FAIL: case L_HITCOUNT: case L_END: case L_IMMUNE: p += 2; break;
 		case L_FAINT: case L_WIN: case L_MISS: case L_CRIT: case L_SUPEREFFECTIVE:
@@ -294,7 +300,7 @@ static void observe(Env *e, int16_t *obs, uint8_t *mask) {
 				}
 				t[CONFUSED] = !!(v & CONFUSION), t[SUBSTITUTE] = !!(v & HAS_SUBSTITUTE);
 				t[REFLECT] = !!(v & HAS_REFLECT), t[LIGHTSCREEN] = !!(v & HAS_LIGHTSCREEN);
-				t[RECHARGE] = s->recharge, t[CHARGING] = s->charging;
+				t[RECHARGE] = s->recharge, t[CHARGING] = s->charging & 1;
 				t[FORM] = active[FORM_AT], t[LASTMOVE] = s->lastmove;
 			}
 		}
