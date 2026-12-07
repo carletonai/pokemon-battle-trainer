@@ -95,6 +95,21 @@ With the battle server running, the model plays 30 battles against Metamon's six
 
 The patch adds an import that Metamon is missing. The pinned PyTorch and the flash-attn file are for TaurosV0: it needs flash-attn, which has no ready-made build for newer PyTorch. Keep the install as one command, or pip downloads a newer PyTorch first and then replaces it.
 
+## Build the fast engine
+
+The battle server plays about 2,000 turns a second, far too slow to train on. [pkmn/engine](https://github.com/pkmn/engine) plays Gen 1 hundreds of times faster. Building it needs [Zig](https://ziglang.org/download/) 0.17 and has only been tried on Linux.
+
+```bash
+git clone https://github.com/pkmn/engine
+cd engine
+git checkout 1986dd9
+git apply ../engine.patch
+zig build -Dshowdown -Dlog -Dpic -Doptimize=ReleaseFast
+cd ..
+```
+
+The patch teaches the engine the Gen 1 rules that Showdown changed in 2026: how Counter works, and the "Fight" button for sleeping and frozen Pokémon.
+
 ## The plan
 
 - **Arena** runs battles and keeps score.

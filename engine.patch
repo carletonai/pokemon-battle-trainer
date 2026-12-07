@@ -1,0 +1,332 @@
+diff --git a/src/lib/gen1/mechanics.zig b/src/lib/gen1/mechanics.zig
+index 54e012a5..9baec13f 100644
+--- a/src/lib/gen1/mechanics.zig
++++ b/src/lib/gen1/mechanics.zig
+@@ -119,6 +119,7 @@ fn selectMove(
+     // pre-battle menu
+     if (volatiles.Recharging) {
+         if (showdown and battle.foe(player).active.volatiles.Binding) skip_turn.* = true;
++        seeLast(battle, player);
+         return null;
+     }
+     if (volatiles.Rage) {
+@@ -126,6 +127,7 @@ fn selectMove(
+             if (battle.foe(player).active.volatiles.Binding) skip_turn.* = true;
+             saveMove(battle, player, null);
+         }
++        seeLast(battle, player);
+         return null;
+     }
+     // Pokémon Showdown removes Flinch at the end-of-turn in its residual handler
+@@ -135,6 +137,7 @@ fn selectMove(
+             if (battle.foe(player).active.volatiles.Binding) skip_turn.* = true;
+             saveMove(battle, player, null);
+         }
++        seeLast(battle, player);
+         return null;
+     }
+ 
+@@ -145,8 +148,15 @@ fn selectMove(
+     if (Status.is(stored.status, .FRZ) or Status.is(stored.status, .SLP) or volatiles.Bide) {
+         assert(showdown or choice.data == 0);
+         if (showdown) {
+-            if (volatiles.Bide and battle.foe(player).active.volatiles.Binding) skip_turn.* = true;
+-            saveMove(battle, player, choice);
++            if (volatiles.Bide) {
++                if (battle.foe(player).active.volatiles.Binding) skip_turn.* = true;
++                saveMove(battle, player, choice);
++            } else {
++                // Pokémon Showdown now implements the cartridge's "FIGHT" for sleeping and frozen
++                // Pokémon: no move gets selected and the side's last selected move is left alone
++                assert(choice.data == 0);
++                seeLast(battle, player);
++            }
+         }
+         return null;
+     }
+@@ -208,6 +218,7 @@ fn saveMove(battle: anytype, player: Player, choice: ?Choice) void {
+         assert(c.type == .Move);
+         if (c.data == 0) {
+             side.last_selected_move = .Struggle;
++            see(battle, player, .Struggle);
+         } else {
+             assert(showdown or side.active.volatiles.disable_move != c.data);
+             const move = side.active.move(c.data);
+@@ -217,10 +228,31 @@ fn saveMove(battle: anytype, player: Player, choice: ?Choice) void {
+ 
+             side.last_selected_move = move.id;
+             battle.lastMove(player).index = @intCast(c.data);
++            see(battle, player, move.id);
+         }
+     }
+ }
+ 
++// Pokémon Showdown's Desync Clause Mod resolves Counter from the point of view of the Counter
++// user, which needs two facts about the target's side. Both are kept in MoveDetails.counterable:
++// whether the last move the side announced was counterable and whether the last move the opponent
++// saw the side select was Counter
++const COUNTERABLE = 1;
++const SAW_COUNTER = 2;
++
++fn see(battle: anytype, player: Player, move: Move) void {
++    if (!showdown) return;
++    const last = battle.lastMove(player);
++    last.counterable = (last.counterable & COUNTERABLE) |
++        @as(u2, if (move == .Counter) SAW_COUNTER else 0);
++}
++
++// When no move gets selected the opponent sees the move in the slot that was selected last
++fn seeLast(battle: anytype, player: Player) void {
++    if (!showdown) return;
++    see(battle, player, battle.side(player).active.move(battle.lastMove(player).index).id);
++}
++
+ fn switchIn(battle: anytype, player: Player, slot: u8, initial: bool, options: anytype) !void {
+     var side = battle.side(player);
+     var foe = battle.foe(player);
+@@ -290,11 +322,6 @@ fn turnOrder(battle: anytype, c1: Choice, c2: Choice, options: anytype) !Player
+     const spe1 = battle.side(.P1).active.stats.spe;
+     const spe2 = battle.side(.P2).active.stats.spe;
+     if (spe1 == spe2) {
+-        // Pokémon Showdown's beforeTurnCallback shenanigans
+-        if (showdown and !double_switch and m1 == .Counter and m2 == .Counter) {
+-            battle.rng.advance(1);
+-        }
+-
+         const p1 = try Rolls.speedTie(battle, options);
+         if (!showdown) return if (p1) .P1 else .P2;
+ 
+@@ -411,11 +438,18 @@ fn executeMove(
+     // Sadly, we can't even check `Move.get(side.last_selected_move).effect == .Binding` here
+     // because Pokémon Showdown's Mirror Move implementation clobbers side.last_selected_move
+     var auto = showdown and side.last_selected_move != .None;
++    // On Pokémon Showdown choice.data == 0 is either Struggle or the "FIGHT" of a Pokémon that
++    // was asleep or frozen during move selection. The latter uses the side's last selected move
++    // (possibly one from a previous Pokémon) with PP taken from the last selected slot
++    const fight = showdown and mslot == 0 and side.last_selected_move != .Struggle;
+ 
+     // GLITCH: Freeze top move selection desync & PP underflow shenanigans
+-    if (mslot == 0 and side.last_selected_move != .None and side.last_selected_move != .Struggle) {
+-        // choice.data == 0 only happens with Struggle on Pokémon Showdown
+-        assert(!showdown);
++    if (fight) {
++        mslot = @intCast(battle.lastMove(player).index);
++        auto = true;
++    } else if (mslot == 0 and side.last_selected_move != .None and
++        side.last_selected_move != .Struggle)
++    {
+         mslot = @intCast(battle.lastMove(player).index);
+         const stored = side.stored();
+         // GLITCH: Struggle bypass PP underflow via Hyper Beam / Trapping-switch auto selection
+@@ -452,10 +486,12 @@ fn executeMove(
+         .err => return .Error,
+     }
+ 
++    if (showdown and side.last_selected_move == .None) return noMove(battle, player, mslot, options);
++
+     // Pokémon Showdown incorrectly implements PP deduction when handling the Hyper Beam automatic
+     // selection glitch - if the move was proced due to Metronome / Mirror Move it either subtracts
+     // from the Hyper Beam slot if present or skips PP deduction entirely...
+-    if (showdown and !skip_pp and side.last_selected_move == .HyperBeam and
++    if (showdown and !fight and !skip_pp and side.last_selected_move == .HyperBeam and
+         side.last_selected_move != side.active.move(mslot).id)
+     {
+         assert(mslot == 1);
+@@ -567,7 +603,7 @@ fn beforeMove(
+ 
+     // This can only happen if a Pokémon started the battle frozen/sleeping and was thawed/woken
+     // before the side had a selected a move - we simply need to assume this leads to a desync
+-    if (side.last_selected_move == .None) {
++    if (!showdown and side.last_selected_move == .None) {
+         assert(!pkmn.options.mod);
+         return .err;
+     }
+@@ -799,9 +835,46 @@ fn setCounterable(battle: anytype, player: Player, side: *Side, move: Move.Data)
+     // reloaded and HandleCounterMove actually bases its success/failure off of stale information.
+     // This boolean state we track here doesn't exist on the cartridge because it instead manifests
+     // as the desync results from actually having two separate battle states that subtly disagree
+-    const counterable = side.last_selected_move != .Counter and move.bp > 0 and
++    // (Pokémon Showdown now treats Counter itself as counterable)
++    const counterable = (showdown or side.last_selected_move != .Counter) and move.bp > 0 and
+         (move.type == .Normal or move.type == .Fighting);
+-    battle.lastMove(player).counterable = @intFromBool(counterable);
++    const last = battle.lastMove(player);
++    last.counterable = (last.counterable & SAW_COUNTER) | @intFromBool(counterable);
++}
++
++// Pokémon Showdown's stand-in for what the cartridge does when a Pokémon thaws and gets to act
++// before its side has ever selected a move: a typeless special move shown as Fissure
++fn noMove(battle: anytype, player: Player, mslot: u4, options: anytype) !?Result {
++    var side = battle.side(player);
++    const foe = battle.foe(player);
++    const foe_ident = battle.active(player.foe());
++    // Dragon only makes the move special - STAB and type effectiveness never get applied
++    const move: Move.Data =
++        .{ .effect = .None, .bp = 102, .type = .Dragon, .accuracy = 80, .target = .Other };
++
++    side.last_used_move = .Fissure;
++    decrementPP(side, mslot, true);
++    try options.log.move(.{ battle.active(player), Move.Fissure, foe_ident });
++    battle.lastMove(player).counterable &= SAW_COUNTER;
++    battle.last_damage = 0;
++
++    var immune = false;
++    var mist = false;
++    if (!try moveHit(battle, player, move, &immune, &mist, options)) {
++        try options.log.lastmiss(.{});
++        try options.log.miss(.{battle.active(player)});
++        return null;
++    }
++
++    const crit = try checkCriticalHit(battle, player, move, options);
++    if (!calcDamage(battle, player, player.foe(), move, crit, options)) return .Error;
++    try randomizeDamage(battle, player, options);
++
++    if (crit) try options.log.crit(.{foe_ident});
++    const sub = foe.active.volatiles.Substitute;
++    _ = try applyDamage(battle, player.foe(), player.foe(), .None, options);
++    if (foe.stored().hp > 0 and !sub) try buildRage(battle, player.foe(), options);
++    return null;
+ }
+ 
+ fn decrementPP(side: *Side, mslot: u4, auto: bool) void {
+@@ -830,7 +903,7 @@ fn incrementPP(side: *Side, player: Player, mslot: u4, options: anytype) void {
+ 
+     active.move(mslot).pp = @as(u6, @intCast(active.move(mslot).pp)) +% 1;
+     // GLITCH: No check for Transform means an empty/incorrect stored slot can get incremented
+-    if (showdown and volatiles.Transform) return;
++    if (showdown and volatiles.Transform) return transformPP(side, mslot);
+ 
+     const n = options.calc.overridden(player, .pp) orelse 1;
+     if (volatiles.Transform and !options.chance.pp(player, n)) return;
+@@ -839,6 +912,13 @@ fn incrementPP(side: *Side, player: Player, mslot: u4, options: anytype) void {
+     side.stored().moves[mslot - 1].pp = @as(u6, @intCast(side.stored().moves[mslot - 1].pp)) +% n;
+ }
+ 
++// Pokémon Showdown's take on the Transform + Mirror Move / Metronome PP error: every move called
++// while transformed adds a PP to the original move in the slot (provided there is one)
++fn transformPP(side: *Side, mslot: u4) void {
++    const stored = &side.stored().moves[mslot - 1];
++    if (stored.id != .None) stored.pp = (stored.pp +% 1) % 64;
++}
++
+ // Pokémon Showdown does hit/multi/crit/damage instead of crit/damage/hit/multi
+ fn doMove(
+     battle: anytype,
+@@ -1277,11 +1357,14 @@ fn counterDamage(battle: anytype, player: Player, move: Move.Data, options: anyt
+         else
+             foe.last_selected_move);
+ 
+-    const used = battle.lastMove(player.foe()).counterable != 0;
+-    const selected = foe_last_selected_move.bp > 0 and
+-        foe.last_selected_move != .Counter and
+-        (foe_last_selected_move.type == .Normal or
+-            foe_last_selected_move.type == .Fighting);
++    const used = battle.lastMove(player.foe()).counterable & COUNTERABLE != 0;
++    const selected = if (showdown)
++        battle.lastMove(player.foe()).counterable & SAW_COUNTER == 0
++    else
++        foe_last_selected_move.bp > 0 and
++            foe.last_selected_move != .Counter and
++            (foe_last_selected_move.type == .Normal or
++                foe_last_selected_move.type == .Fighting);
+ 
+     if (!used and !selected) {
+         try options.log.fail(.{ battle.active(player), .None });
+@@ -1355,14 +1438,19 @@ fn mirrorMove(
+     var side = battle.side(player);
+     const foe = battle.foe(player);
+ 
+-    side.last_selected_move = foe.last_used_move;
++    // The cartridge overwrites the selected move before checking it, Pokémon Showdown after
++    if (!showdown) side.last_selected_move = foe.last_used_move;
+ 
+     if (foe.last_used_move == .None or foe.last_used_move == .MirrorMove) {
+         try options.log.fail(.{ battle.active(player), .None });
+         return null;
+     } else if (!showdown or foe.last_used_move != .Struggle) {
+         incrementPP(side, player, mslot, options);
++    } else if (side.active.volatiles.Transform) {
++        transformPP(side, mslot);
+     }
++    side.last_selected_move = foe.last_used_move;
++    see(battle, player, side.last_selected_move);
+ 
+     if (!try canMove(battle, player, mslot, auto, false, .MirrorMove, residual, options)) {
+         return null;
+@@ -1382,6 +1470,7 @@ fn metronome(
+     var side = battle.side(player);
+ 
+     side.last_selected_move = try Rolls.metronome(battle, player, options);
++    see(battle, player, side.last_selected_move);
+     incrementPP(side, player, mslot, options);
+ 
+     if (!try canMove(battle, player, mslot, auto, false, .Metronome, residual, options)) {
+@@ -1642,7 +1731,8 @@ fn endTurn(battle: anytype, options: anytype) @TypeOf(options.log).Error!Result
+         return .Tie;
+     }
+ 
+-    if (pkmn.options.mod and battle.turn >= 1000) {
++    // Pokémon Showdown plays turn 1000 before it calls the tie
++    if (pkmn.options.mod and battle.turn >= @as(u16, if (showdown) 1001 else 1000)) {
+         try options.log.tie(.{});
+         return .Tie;
+     } else if (battle.turn >= 65535) {
+@@ -2148,30 +2238,13 @@ pub const Effects = struct {
+             side.active.move(mslot).id == .Metronome or
+             side.active.move(mslot).id == .MirrorMove);
+ 
+-        // Pokémon Showdown incorrectly replaces the existing Mimic's slot instead of mslot
+-        var oslot = mslot;
+-        if (showdown) {
+-            const has_mimic = has_mimic: {
+-                for (side.active.moves, 0..) |m, i| {
+-                    if (m.id == .Mimic) {
+-                        oslot = @intCast(i + 1);
+-                        break :has_mimic true;
+-                    }
+-                }
+-                break :has_mimic false;
+-            };
+-            if (!has_mimic) {
+-                // Invulnerable foes or 1/256 miss can trigger |-miss| instead of |-fail|
+-                if (!try checkHit(battle, player, move, options)) return;
+-                return options.log.fail(.{ battle.active(player.foe()), .None });
+-            }
+-        }
++        // Pokémon Showdown now replaces mslot like the cartridge does
+         if (!try checkHit(battle, player, move, options)) return;
+ 
+         const rslot = try Rolls.moveSlot(battle, player, &foe.active.moves, 0, options);
+-        side.active.move(oslot).id = foe.active.move(rslot).id;
++        side.active.move(mslot).id = foe.active.move(rslot).id;
+ 
+-        try options.log.start(.{ battle.active(player), .Mimic, side.active.move(oslot).id });
++        try options.log.start(.{ battle.active(player), .Mimic, side.active.move(mslot).id });
+     }
+ 
+     fn mist(battle: anytype, player: Player, options: anytype) !void {
+@@ -2456,6 +2529,9 @@ pub const Effects = struct {
+             side.active.moves[i].pp = if (m.id != .None) 5 else 0;
+         }
+ 
++        // Pokémon Showdown resets the last selected slot
++        if (showdown) battle.lastMove(player).index = 1;
++
+         try options.log.transform(.{ battle.active(player), foe_ident });
+     }
+ 
+@@ -3188,8 +3264,11 @@ pub fn choices(battle: anytype, player: Player, request: Choice.Type, out: []Cho
+             // switching) but before you are allowed to select a move. Pokémon Showdown instead
+             // either disables all other moves in the case of limited or requires you to select a
+             // move normally if sleeping/frozen/bound
+-            if (!showdown and (limited or foe.active.volatiles.Binding or
+-                Status.is(stored.status, .FRZ) or Status.is(stored.status, .SLP)))
++            const fight = Status.is(stored.status, .FRZ) or Status.is(stored.status, .SLP);
++            if (if (showdown)
++                fight and !limited
++            else
++                limited or foe.active.volatiles.Binding or fight)
+             {
+                 out[n] = .{ .type = .Move, .data = 0 };
+                 n += 1;
