@@ -320,11 +320,13 @@ void fe_reset(Env *e, int n, int16_t *obs, uint8_t *mask) {
 
 // Plays one update in every battle. action is [n][2]; an action that is not allowed becomes
 // the first one that is. result is the engine's: 0 still going, 1 player 0 won, 2 player 1
-// won, 3 tie, 4 error. With restart, a finished battle is replaced by a new one.
+// won, 3 tie, 4 error. With restart, a finished battle is replaced by a new one; without, it
+// is left alone from then on, and so is a battle that never started.
 void fe_step(Env *e, int n, const uint8_t *action, int16_t *obs, uint8_t *mask, uint8_t *result,
              int restart) {
 	for (int i = 0; i < n; i++) {
 		pkmn_choice c[2] = {0, 0};
+		if (!e[i].kind[0] && !e[i].kind[1]) continue;  // nobody has a choice to make
 		for (int p = 0; p < 2; p++) {
 			int a = action[2 * i + p];
 			if (a < ACTIONS) c[p] = e[i].choice[p][a];
