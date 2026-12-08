@@ -146,6 +146,7 @@ class PPOPlayer(Player):
     def choose_move(self, battle):
         if PPOPlayer.policy is None:
             PPOPlayer.policy = load()
+            torch.set_num_threads(1)  # one battle at a time is small work: leave the cores free
         obs, mask, view = fast_env.observe(battle)
         if not mask.any():
             return self.choose_random_move(battle)
