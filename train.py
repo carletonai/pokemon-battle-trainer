@@ -78,7 +78,8 @@ def main() -> None:
         saved.update(policy=policy.state_dict(), optimizer=optimizer.state_dict())
         saved.update(past=past, steps=total)
         Path(args.out).parent.mkdir(parents=True, exist_ok=True)
-        torch.save(saved, args.out)
+        torch.save(saved, args.out + ".tmp")
+        Path(args.out + ".tmp").replace(args.out)  # never leave half a file behind
 
     # Two players per battle, numbered battle * 2 + side. In the last battles, side 1 is an
     # earlier copy: it plays but does not learn.
