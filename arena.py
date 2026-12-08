@@ -125,7 +125,7 @@ async def main() -> None:
         parser.error("--bots needs at least two different bots")
     if FOUL_PLAY in bots and not FOUL_PLAY_PYTHON.exists():
         sys.exit('Foul Play is not installed. See "Battle Foul Play" in the README.')
-    if PLAYER in bots and not Path("data/player.pt").exists():
+    if PLAYER in bots and not (Path(__file__).parent / "data/player.pt").exists():
         sys.exit('No trained Player. See "Train the Player" in the README.')
     if not server_is_up():
         sys.exit('No Showdown server on localhost:8000. See "Run a battle" in the README.')
