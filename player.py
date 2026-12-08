@@ -6,8 +6,10 @@ see "Train the Player" in the README.
 The network reads 17 tokens: one for the whole battle, one per Pokémon (12) and one per move of
 its own Pokémon in battle (4). Besides the observation, each of the opponent's Pokémon gets
 beliefs: how likely each move is to be in its set given the moves it has shown, and the stats
-those sets give it. The network scores an action from that action's own token (a move or one of
-its Pokémon to switch to), and from the battle's token it says who is winning and guesses the
+those sets give it. The network is also told the rules it would otherwise have to discover:
+every Pokémon's types, every move's type, power and accuracy, and roughly what each move does to
+the opposing Pokémon in battle. It scores an action from that action's own token (a move or one
+of its Pokémon to switch to), and from the battle's token it says who is winning and guesses the
 opponent's next action. The guess is only there to make it think about the opponent.
 """
 
@@ -21,6 +23,7 @@ from fast_env import ACTIVE, ASLEEP, BOOST, CONFUSED, FORM, HP, LASTMOVE, LEVEL,
 from fast_env import MOVE_NAMES, PP, RESTING, SPECIES, SPECIES_NAMES, STAT, STATUS, USED
 
 CHECKPOINT = fast_env.HERE / "data" / "player.pt"
+SPECIAL = ["Fire", "Water", "Grass", "Electric", "Psychic", "Ice", "Dragon"]  # use Special
 
 # The opponent's next action as the player can name it: a move by its number (0 when all it can
 # do is carry on), then a switch to the first to sixth Pokémon it has shown, then to a new one.
@@ -42,13 +45,37 @@ class Policy(nn.Module):
         self.register_buffer("set_chance", torch.tensor(fast_env.SET_CHANCE), persistent=False)
         self.register_buffer("set_moves", torch.tensor(fast_env.SET_MOVES).long(), persistent=False)
         self.register_buffer("set_stats", torch.tensor(fast_env.SET_STATS).float(), persistent=False)
+        # What the game's rules say. Type 15 is no type; kind is a move's type, power and accuracy
+        types = fast_env._TYPES
+        kind, move_type = torch.zeros(len(MOVE_NAMES), 17), torch.full((len(MOVE_NAMES),), 15)
+        for name, (its_type, power, accuracy) in fast_env.DATA["moveData"].items():
+            move = fast_env._MOVES[name]
+            if its_type in types:
+                kind[move, types.index(its_type)], move_type[move] = 1, types.index(its_type)
+            kind[move, 15:] = torch.tensor([power, accuracy]) / 100
+        chart = torch.ones(16, 16)  # [attack, defender]
+        for attack, row in fast_env.DATA["chart"].items():
+            for defender, times in row.items():
+                chart[types.index(attack), types.index(defender)] = times
+        its_types = torch.full((len(SPECIES_NAMES), 2), 15)
+        for name, pokemon in fast_env.DATA["pokemon"].items():
+            found = [types.index(t) for t in pokemon["types"]]
+            its_types[fast_env._SPECIES[name], : len(found)] = torch.tensor(found)
+        special = torch.tensor([t in SPECIAL for t in [*types, ""]])
+        for name, table in [("kind", kind), ("move_type", move_type), ("chart", chart)]:
+            self.register_buffer(name, table, persistent=False)
+        self.register_buffer("its_types", its_types, persistent=False)
+        self.register_buffer("special", special, persistent=False)
 
         self.species = nn.Embedding(len(SPECIES_NAMES), width, padding_idx=0)
         self.form = nn.Embedding(len(SPECIES_NAMES), width, padding_idx=0)
         self.status = nn.Embedding(len(fast_env.STATUSES), width)
         self.move = nn.Embedding(len(MOVE_NAMES), width, padding_idx=0)
         self.lastmove = nn.Embedding(len(MOVE_NAMES), width, padding_idx=0)
-        self.pp = nn.Linear(3, width)  # of a move: PP left, whether we are told, times picked
+        # of a move: PP left, whether we are told, times picked, its kind, and what it would do
+        # to the opposing Pokémon in battle
+        self.about = nn.Linear(3 + 17 + 5, width)
+        self.types = nn.Linear(16, width, bias=False)
         self.possible = nn.Linear(len(MOVE_NAMES), width, bias=False)  # the chance of each move
         self.numbers = nn.Linear(22, width)
         self.legal = nn.Embedding(2, width)  # may the action be taken?
@@ -84,11 +111,12 @@ class Policy(nn.Module):
         possible[..., 0] = 0  # no move
         stats = (belief[..., None] * self.set_stats[opponent[..., SPECIES]]).sum(-2)
 
-        max_hp = torch.cat([own[..., MAXHP], stats[..., 0]], 1)
+        max_hp = torch.cat([own[..., MAXHP], stats[..., 0]], 1).float()
         stats = torch.cat([own[..., STAT : STAT + 4], stats[..., 1:]], 1)
+        hp = obs[..., HP] / obs[..., MAXHP].clamp(min=1)
         numbers = [
             obs[..., LEVEL, None] / 100,
-            obs[..., HP, None] / obs[..., MAXHP, None].clamp(min=1),
+            hp[..., None],
             max_hp[..., None] / 512,
             stats / 512,
             obs[..., ASLEEP, None] / 7,
@@ -101,7 +129,31 @@ class Policy(nn.Module):
         most = self.max_pp[moves]
         told = (pp.sum(-1, keepdim=True) > 0).expand_as(pp)
         pp = torch.stack([pp / most, told, obs[..., USED : USED + 4] / most], -1)
-        slots = self.move(moves) + self.pp(pp) * (moves > 0)[..., None]  # [B, 12, 4, width]
+
+        # Each move against the opposing Pokémon in battle: does it work on its types, does the
+        # user's own type strengthen it, and about how much of its HP it takes (no boosts)
+        active = obs[..., ACTIVE].view(batch, 2, 6)
+        foe = (active.argmax(-1) + torch.tensor([0, 6], device=obs.device)).flip(1)
+        foe = foe.repeat_interleave(6, 1)  # for each Pokémon, the row of the one it faces
+        there = active.any(-1).flip(1).repeat_interleave(6, 1)[..., None]
+        types = self.its_types[torch.where(obs[..., FORM] > 0, obs[..., FORM], obs[..., SPECIES])]
+        foe_types = types.gather(1, foe[..., None].expand(-1, -1, 2))[:, :, None]
+        move_type = self.move_type[moves]
+        works = self.chart[move_type[..., None], foe_types].prod(-1)
+        boost = (move_type[..., None] == types[:, :, None]).any(-1) & (move_type < 15)
+        special = self.special[move_type]
+        foe_stats = stats.gather(1, foe[..., None].expand(-1, -1, 4))
+        attack = torch.where(special, stats[..., 3:], stats[..., :1])
+        defense = torch.where(special, foe_stats[..., 3:], foe_stats[..., 1:2])
+        power = self.kind[moves][..., 15] * 100
+        damage = (2 * obs[..., LEVEL, None] // 5 + 2) * power * attack / defense.clamp(min=1)
+        damage = (damage / 50 + 2) * (power > 0) * (1 + 0.5 * boost) * works * there
+        foe_hp = max_hp.gather(1, foe)[..., None]
+        left = (foe_hp * hp.gather(1, foe)[..., None]).clamp(min=1)
+        against = [works == 0, works.clamp(min=0.25).log2() / 2, boost]
+        against += [(damage / foe_hp.clamp(min=1)).clamp(max=2), (damage / left).clamp(max=2)]
+        about = torch.cat([pp, self.kind[moves], torch.stack(against, -1) * there[..., None]], -1)
+        slots = self.move(moves) + self.about(about) * (moves > 0)[..., None]  # [B, 12, 4, width]
 
         pokemon = (
             self.species(obs[..., SPECIES])
@@ -109,6 +161,7 @@ class Policy(nn.Module):
             + self.status(obs[..., STATUS])
             + self.lastmove(obs[..., LASTMOVE])
             + self.numbers(torch.cat(numbers, -1))
+            + self.types(nn.functional.one_hot(types, 16).sum(-2).float())
             + slots.sum(-2)
             + torch.cat([self.legal(mask[:, 4:].long()), self.possible(possible)], 1)
         )
