@@ -139,7 +139,9 @@ except ImportError:  # training does not need poke-env
 
 
 class PPOPlayer(Player):
-    """The trained Player on the battle server. It takes the action it scores highest."""
+    """The trained Player on the battle server. It draws its action as it did in training:
+    always taking the top score is weaker, and two copies doing so can switch back and forth
+    for a thousand turns."""
 
     policy = None  # shared by every copy
 
@@ -152,4 +154,5 @@ class PPOPlayer(Player):
             return self.choose_random_move(battle)
         with torch.no_grad():
             scores, _, _ = self.policy(torch.tensor(obs)[None], torch.tensor(mask)[None])
-        return SingleBattleOrder("/choose " + view.choice(int(scores.argmax())))
+        action = torch.distributions.Categorical(logits=scores).sample()
+        return SingleBattleOrder("/choose " + view.choice(int(action)))
