@@ -1,0 +1,154 @@
+"""The Player: a tiny transformer that reads a FastEnv observation and picks an action.
+
+train.py trains it by self-play on the fast engine. PPOPlayer plays it on the battle server:
+see "Train the Player" in the README.
+
+The network reads 17 tokens: one for the whole battle, one per Pokémon (12) and one per move of
+its own Pokémon in battle (4). Besides the observation, each of the opponent's Pokémon gets
+beliefs: how likely each move is to be in its set given the moves it has shown, and the stats
+those sets give it. The network scores an action from that action's own token (a move or one of
+its Pokémon to switch to), and from the battle's token it says who is winning and guesses the
+opponent's next action. The guess is only there to make it think about the opponent.
+"""
+
+from __future__ import annotations
+
+import torch
+from torch import nn
+
+import fast_env
+from fast_env import ACTIVE, ASLEEP, BOOST, CONFUSED, FORM, HP, LASTMOVE, LEVEL, MAXHP, MOVE
+from fast_env import MOVE_NAMES, PP, RESTING, SPECIES, SPECIES_NAMES, STAT, STATUS, USED
+
+CHECKPOINT = fast_env.HERE / "data" / "player.pt"
+
+# The opponent's next action as the player can name it: a move by its number (0 when all it can
+# do is carry on), then a switch to the first to sixth Pokémon it has shown, then to a new one.
+GUESSES = len(MOVE_NAMES) + 7
+
+
+class Policy(nn.Module):
+    """obs [B, 12, FEATURES] and mask [B, ACTIONS] -> the score of each action [B, ACTIONS]
+    (-inf where the mask rules it out), who is winning [B] from -1 to 1, and the score of each
+    guess at the opponent's next action [B, GUESSES]."""
+
+    def __init__(self, width: int = 128, layers: int = 3):
+        super().__init__()
+        self.config = {"width": width, "layers": layers}
+        pp = torch.ones(len(MOVE_NAMES))
+        for name, most in fast_env.DATA["pp"].items():
+            pp[fast_env._MOVES[name]] = most
+        self.register_buffer("max_pp", pp, persistent=False)
+        self.register_buffer("set_chance", torch.tensor(fast_env.SET_CHANCE), persistent=False)
+        self.register_buffer("set_moves", torch.tensor(fast_env.SET_MOVES).long(), persistent=False)
+        self.register_buffer("set_stats", torch.tensor(fast_env.SET_STATS).float(), persistent=False)
+
+        self.species = nn.Embedding(len(SPECIES_NAMES), width, padding_idx=0)
+        self.form = nn.Embedding(len(SPECIES_NAMES), width, padding_idx=0)
+        self.status = nn.Embedding(len(fast_env.STATUSES), width)
+        self.move = nn.Embedding(len(MOVE_NAMES), width, padding_idx=0)
+        self.lastmove = nn.Embedding(len(MOVE_NAMES), width, padding_idx=0)
+        self.pp = nn.Linear(3, width)  # of a move: PP left, whether we are told, times picked
+        self.possible = nn.Linear(len(MOVE_NAMES), width, bias=False)  # the chance of each move
+        self.numbers = nn.Linear(22, width)
+        self.legal = nn.Embedding(2, width)  # may the action be taken?
+        self.place = nn.Parameter(torch.zeros(17, width))
+        layer = nn.TransformerEncoderLayer(
+            width, 4, 2 * width, dropout=0.0, activation="gelu", batch_first=True, norm_first=True
+        )
+        norm = nn.LayerNorm(width)
+        self.encoder = nn.TransformerEncoder(layer, layers, norm, enable_nested_tensor=False)
+        self.act = nn.Linear(width, 1)
+        self.value = nn.Linear(width, 1)
+        self.guess = nn.Linear(width, GUESSES)
+        nn.init.normal_(self.place, std=0.02)
+        nn.init.normal_(self.act.weight, std=0.01)  # start by picking every action equally often
+
+    def beliefs(self, opponent: torch.Tensor) -> torch.Tensor:
+        """fast_env.beliefs on the GPU: the chance of each set [B, 6, MAX_SETS]."""
+        species, shown = opponent[..., SPECIES], opponent[..., MOVE : MOVE + 4]
+        has = (self.set_moves[species][..., None] == shown[:, :, None, None]).any(-2)
+        fits = (has | (shown == 0)[:, :, None]).all(-1)  # the set has every move shown
+        chance = self.set_chance[species] * fits
+        return chance / chance.sum(-1, keepdim=True).clamp(min=1e-9)
+
+    def forward(self, obs: torch.Tensor, mask: torch.Tensor):
+        obs = obs.long()
+        own, opponent, batch = obs[:, :6], obs[:, 6:], len(obs)
+
+        # Beliefs about each of the opponent's Pokémon: its likely moves and stats
+        belief = self.beliefs(opponent)
+        sets = self.set_moves[opponent[..., SPECIES]].flatten(-2)
+        possible = belief.new_zeros(batch, 6, len(MOVE_NAMES))
+        possible = possible.scatter_add(-1, sets, belief.repeat_interleave(4, -1))
+        possible[..., 0] = 0  # no move
+        stats = (belief[..., None] * self.set_stats[opponent[..., SPECIES]]).sum(-2)
+
+        max_hp = torch.cat([own[..., MAXHP], stats[..., 0]], 1)
+        stats = torch.cat([own[..., STAT : STAT + 4], stats[..., 1:]], 1)
+        numbers = [
+            obs[..., LEVEL, None] / 100,
+            obs[..., HP, None] / obs[..., MAXHP, None].clamp(min=1),
+            max_hp[..., None] / 512,
+            stats / 512,
+            obs[..., ASLEEP, None] / 7,
+            obs[..., [RESTING, ACTIVE]],
+            obs[..., BOOST : BOOST + 6] / 6,
+            obs[..., CONFUSED:FORM],
+        ]
+
+        moves, pp = obs[..., MOVE : MOVE + 4], obs[..., PP : PP + 4]
+        most = self.max_pp[moves]
+        told = (pp.sum(-1, keepdim=True) > 0).expand_as(pp)
+        pp = torch.stack([pp / most, told, obs[..., USED : USED + 4] / most], -1)
+        slots = self.move(moves) + self.pp(pp) * (moves > 0)[..., None]  # [B, 12, 4, width]
+
+        pokemon = (
+            self.species(obs[..., SPECIES])
+            + self.form(obs[..., FORM])
+            + self.status(obs[..., STATUS])
+            + self.lastmove(obs[..., LASTMOVE])
+            + self.numbers(torch.cat(numbers, -1))
+            + slots.sum(-2)
+            + torch.cat([self.legal(mask[:, 4:].long()), self.possible(possible)], 1)
+        )
+        active = own[..., ACTIVE]  # all zeros while it replaces a fainted Pokémon
+        mine = slots[torch.arange(batch), active.argmax(-1)] * active.any(-1)[:, None, None]
+        mine = mine + self.legal(mask[:, :4].long())
+        battle = pokemon.new_zeros(batch, 1, pokemon.shape[-1])
+        out = self.encoder(torch.cat([battle, pokemon, mine], 1) + self.place)
+
+        allowed = mask.clone()
+        allowed[:, 0] |= ~mask.any(-1)  # nothing to choose: a stand-in action, which is ignored
+        scores = self.act(torch.cat([out[:, 13:], out[:, 1:7]], 1)).squeeze(-1)
+        scores = scores.masked_fill(~allowed, float("-inf"))
+        return scores, torch.tanh(self.value(out[:, 0])).squeeze(-1), self.guess(out[:, 0])
+
+
+def load(path=CHECKPOINT, device: str = "cpu") -> Policy:
+    saved = torch.load(path, map_location=device, weights_only=True)
+    policy = Policy(**saved["config"]).to(device)
+    policy.load_state_dict(saved["policy"])
+    return policy.eval()
+
+
+try:
+    from poke_env.player import Player, SingleBattleOrder
+except ImportError:  # training does not need poke-env
+    Player = object
+
+
+class PPOPlayer(Player):
+    """The trained Player on the battle server. It takes the action it scores highest."""
+
+    policy = None  # shared by every copy
+
+    def choose_move(self, battle):
+        if PPOPlayer.policy is None:
+            PPOPlayer.policy = load()
+        obs, mask, view = fast_env.observe(battle)
+        if not mask.any():
+            return self.choose_random_move(battle)
+        with torch.no_grad():
+            scores, _, _ = self.policy(torch.tensor(obs)[None], torch.tensor(mask)[None])
+        return SingleBattleOrder("/choose " + view.choice(int(scores.argmax())))
