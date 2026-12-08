@@ -1,5 +1,6 @@
-// Writes gen1_data.json from the Showdown clone: every Gen 1 species and move in number order, and
-// every set a random-battle Pokémon can get, with its chance and final stats.
+// Writes gen1_data.json from the Showdown clone: every Gen 1 species and move in number order, each
+// move's type, power and accuracy, the type chart, and every set a random-battle Pokémon can get,
+// with its chance and final stats.
 // Run it again after updating Showdown: node gen1_data.js
 'use strict';
 const fs = require('fs');
@@ -70,10 +71,25 @@ for (const id in pool) {
 	};
 }
 
+// [type, power, accuracy] of every move, and what each attack type does to each defending type
+// where that is not plain damage
+const moveData = {}, chart = {};
+for (const id of moves) {
+	const m = dex.moves.get(id);
+	moveData[id] = [m.type, m.basePower, m.accuracy === true ? 100 : m.accuracy];
+}
+const types = new Set(species.flatMap(id => dex.species.get(id).types));
+for (const defender of types) {
+	for (const [attack, taken] of Object.entries(dex.types.get(defender).damageTaken)) {
+		if (taken && types.has(attack)) (chart[attack] ||= {})[defender] = [1, 2, 0.5, 0][taken];
+	}
+}
+
 // one line per Pokémon keeps the file readable and its diffs small
 const json = JSON.stringify;
 const lines = Object.entries(pokemon).map(([id, p]) => `  ${json(id)}: ${json(p)}`);
 fs.writeFileSync(__dirname + '/gen1_data.json', `{\n "species": ${json(species)},\n` +
-	` "moves": ${json(moves)},\n "pp": ${json(pp)},\n "pokemon": {\n${lines.join(',\n')}\n }\n}\n`);
+	` "moves": ${json(moves)},\n "pp": ${json(pp)},\n "moveData": ${json(moveData)},\n` +
+	` "chart": ${json(chart)},\n "pokemon": {\n${lines.join(',\n')}\n }\n}\n`);
 const sets = Object.values(pokemon).reduce((n, p) => n + p.sets.length, 0);
 console.log(`gen1_data.json: ${lines.length} Pokémon, ${sets} sets`);
