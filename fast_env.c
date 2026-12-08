@@ -3,11 +3,11 @@
 #include <pkmn.h>
 #include <string.h>
 
-enum { TOKENS = 12, FEATURES = 34, ACTIONS = 10 };
+enum { TOKENS = 12, FEATURES = 38, ACTIONS = 10 };
 // the observation's columns
 enum { SPECIES, LEVEL, HP, MAXHP, STATUS, ASLEEP, RESTING, ACTIVE, MOVE, PP = 12, STAT = 16,
        BOOST = 20, CONFUSED = 26, SUBSTITUTE, REFLECT, LIGHTSCREEN, RECHARGE, CHARGING, FORM,
-       LASTMOVE };
+       LASTMOVE, USED };
 
 // Where things sit in the engine's 384-byte battle (src/lib/gen1/data.zig). A side is six
 // 24-byte Pokémon in team order, then the active Pokémon, then the party order.
@@ -35,6 +35,7 @@ enum { L_NONE, L_LASTSTILL, L_LASTMISS, L_MOVE, L_SWITCH, L_CANT, L_FAINT, L_TUR
 typedef struct {
 	uint8_t seen[6], count;  // seen[slot]: 1 for the first Pokémon the opponent saw, then 2...
 	uint8_t moves[6][4];     // moves it has picked in front of the opponent
+	uint8_t used[6][4];      // how many times it has picked each of them
 	uint8_t asleep[6];       // turns it has spent asleep since it last fell asleep
 	// the active Pokémon only, cleared when it leaves. charging is 1 from a move's first turn
 	// until the move comes out, or 2 once confusion puts that in doubt for the turn
@@ -150,6 +151,7 @@ static void watch(Env *e, const uint8_t *p) {
 				int k = 0;
 				while (k < 3 && known[k] && known[k] != arg) k++;
 				if (!known[k]) known[k] = arg;
+				if (known[k] == arg && s->used[slot][k] < 255) s->used[slot][k]++;
 			}
 			s->lastmove = arg, s->charging = 0;
 			p += p[3] == 1 ? 5 : 4;
@@ -284,6 +286,9 @@ static void observe(Env *e, int16_t *obs, uint8_t *mask) {
 				for (int k = 0; k < 4; k++) {
 					const uint8_t *moves = out ? active + ACTIVE_MOVES : mon + MOVES;
 					t[MOVE + k] = theirs ? s->moves[i][k] : moves[2 * k];
+					for (int j = 0; j < 4; j++) {
+						if (t[MOVE + k] && s->moves[i][j] == t[MOVE + k]) t[USED + k] = s->used[i][j];
+					}
 					if (!theirs) t[STAT + k] = u16(mon + STATS + 2 + 2 * k);
 					if (!theirs && out && pp) t[PP + k] = moves[2 * k + 1];
 				}

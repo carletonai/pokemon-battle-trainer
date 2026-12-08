@@ -46,6 +46,7 @@ STATUS_BITS = {7: "slp", 8: "psn", 16: "brn", 32: "frz", 64: "par"}
 COLUMNS = "SPECIES LEVEL HP MAXHP STATUS ASLEEP RESTING ACTIVE".split() + ["MOVE"] * 4 + ["PP"] * 4
 COLUMNS += ["STAT"] * 4 + ["BOOST"] * 6
 COLUMNS += "CONFUSED SUBSTITUTE REFLECT LIGHTSCREEN RECHARGE CHARGING FORM LASTMOVE".split()
+COLUMNS += ["USED"] * 4
 
 
 def pokemon_bytes(species, level, stats, moves, status="") -> np.ndarray:
