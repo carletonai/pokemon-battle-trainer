@@ -70,8 +70,14 @@ def main() -> None:
     if "policy" in saved:
         policy.load_state_dict(saved["policy"])
         optimizer.load_state_dict(saved["optimizer"])
+        for group in optimizer.param_groups:
+            group["lr"] = args.lr  # the saved optimizer would bring its old one back
     past = saved.get("past") or [copy.deepcopy(policy.state_dict())]
     old = Policy(**saved["config"]).to(device).eval()
+    # On a GPU, compile the network: about twice as fast, after a minute or so at the start.
+    # fast shares policy's weights. If compiling the forward pass fails, it runs uncompiled.
+    torch._dynamo.config.suppress_errors = True
+    fast = torch.compile(policy, dynamic=False) if device == "cuda" else policy
     total = saved["steps"]
 
     def save():
@@ -101,7 +107,7 @@ def main() -> None:
 
     @torch.no_grad()
     def choose(obs, mask):
-        scores, value, _ = policy(obs.flatten(0, 1), mask.flatten(0, 1))
+        scores, value, _ = fast(obs.flatten(0, 1), mask.flatten(0, 1))
         if len(copies):
             scores[copies] = old(obs.flatten(0, 1)[copies], mask.flatten(0, 1)[copies])[0]
         return Categorical(logits=scores), value
@@ -145,7 +151,7 @@ def main() -> None:
             for _ in range(args.epochs):
                 for pick in torch.randperm(len(flat[0]), device=device).split(args.batch):
                     o, m, action, chance, guess, g, want = (x[pick] for x in flat)
-                    scores, value, guesses = policy(o, m)
+                    scores, value, guesses = fast(o, m)
                     chances = Categorical(logits=scores)
                     acting = m.any(-1)  # only a player with a choice can learn from it
                     g = (g - g[acting].mean()) / (g[acting].std() + 1e-8)
@@ -168,7 +174,7 @@ def main() -> None:
             if done_rounds % args.keep == 0:
                 past.append(copy.deepcopy(policy.state_dict()))
                 if len(past) > PAST:
-                    del past[random.randrange(1, len(past) - 1)]  # keep the first and the newest
+                    del past[random.randrange(len(past) - 1)]  # any but the newest
                 save()
             print(
                 f"{total / 1e6:8.2f}M steps  {n * steps / (time.time() - start):7,.0f} a second  "

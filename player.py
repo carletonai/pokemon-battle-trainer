@@ -24,6 +24,13 @@ from fast_env import MOVE_NAMES, PP, RESTING, SPECIES, SPECIES_NAMES, STAT, STAT
 
 CHECKPOINT = fast_env.HERE / "data" / "player.pt"
 SPECIAL = ["Fire", "Water", "Grass", "Electric", "Psychic", "Ice", "Dragon"]  # use Special
+# Random-battle moves the usual damage sum gets wrong. For some the power counts more than once:
+# they nearly always land a critical hit, halve the target's Defense, or hit several times.
+TIMES = dict.fromkeys(["slash", "razorleaf", "crabhammer"], 1.9)
+TIMES |= {"explosion": 2, "selfdestruct": 2, "doublekick": 2, "twineedle": 2, "pinmissile": 3}
+BY_LEVEL = ["seismictoss", "nightshade"]  # take the user's level in HP
+HALVES = ["superfang"]  # takes half the HP that is left
+WAVE = fast_env._MOVES["thunderwave"]  # obeys one line of the type chart: it cannot touch Ground
 
 # The opponent's next action as the player can name it: a move by its number (0 when all it can
 # do is carry on), then a switch to the first to sixth Pokémon it has shown, then to a new one.
@@ -62,6 +69,15 @@ class Policy(nn.Module):
             found = [types.index(t) for t in pokemon["types"]]
             its_types[fast_env._SPECIES[name], : len(found)] = torch.tensor(found)
         special = torch.tensor([t in SPECIAL for t in [*types, ""]])
+        times = torch.tensor([float(TIMES.get(m, 1)) for m in MOVE_NAMES])
+        by_level = torch.tensor([m in BY_LEVEL for m in MOVE_NAMES])
+        halves = torch.tensor([m in HALVES for m in MOVE_NAMES])
+        # the type chart does not apply to those, to Counter, or to a move without power
+        plain = by_level | halves | (kind[:, 15] == 0)
+        plain |= torch.tensor([m == "counter" for m in MOVE_NAMES])
+        for name, table in [("times", times), ("by_level", by_level), ("halves", halves)]:
+            self.register_buffer(name, table, persistent=False)
+        self.register_buffer("plain", plain, persistent=False)
         for name, table in [("kind", kind), ("move_type", move_type), ("chart", chart)]:
             self.register_buffer(name, table, persistent=False)
         self.register_buffer("its_types", its_types, persistent=False)
@@ -139,17 +155,21 @@ class Policy(nn.Module):
         types = self.its_types[torch.where(obs[..., FORM] > 0, obs[..., FORM], obs[..., SPECIES])]
         foe_types = types.gather(1, foe[..., None].expand(-1, -1, 2))[:, :, None]
         move_type = self.move_type[moves]
+        plain = self.plain[moves]
         works = self.chart[move_type[..., None], foe_types].prod(-1)
-        boost = (move_type[..., None] == types[:, :, None]).any(-1) & (move_type < 15)
+        works = works.masked_fill(plain & ((moves != WAVE) | (works > 0)), 1)
+        boost = (move_type[..., None] == types[:, :, None]).any(-1) & (move_type < 15) & ~plain
         special = self.special[move_type]
         foe_stats = stats.gather(1, foe[..., None].expand(-1, -1, 4))
         attack = torch.where(special, stats[..., 3:], stats[..., :1])
         defense = torch.where(special, foe_stats[..., 3:], foe_stats[..., 1:2])
         power = self.kind[moves][..., 15] * 100
         damage = (2 * obs[..., LEVEL, None] // 5 + 2) * power * attack / defense.clamp(min=1)
-        damage = (damage / 50 + 2) * (power > 0) * (1 + 0.5 * boost) * works * there
+        damage = (damage / 50 + 2) * (power > 0) * (1 + 0.5 * boost) * works * self.times[moves]
         foe_hp = max_hp.gather(1, foe)[..., None]
         left = (foe_hp * hp.gather(1, foe)[..., None]).clamp(min=1)
+        damage = torch.where(self.by_level[moves], obs[..., LEVEL, None].float(), damage)
+        damage = torch.where(self.halves[moves], left / 2, damage) * there
         against = [works == 0, works.clamp(min=0.25).log2() / 2, boost]
         against += [(damage / foe_hp.clamp(min=1)).clamp(max=2), (damage / left).clamp(max=2)]
         about = torch.cat([pp, self.kind[moves], torch.stack(against, -1) * there[..., None]], -1)
@@ -169,7 +189,10 @@ class Policy(nn.Module):
         mine = slots[torch.arange(batch), active.argmax(-1)] * active.any(-1)[:, None, None]
         mine = mine + self.legal(mask[:, :4].long())
         battle = pokemon.new_zeros(batch, 1, pokemon.shape[-1])
-        out = self.encoder(torch.cat([battle, pokemon, mine], 1) + self.place)
+        # On a GPU the transformer runs in 16-bit numbers: it is where the time goes
+        with torch.autocast(obs.device.type, dtype=torch.bfloat16, enabled=obs.is_cuda):
+            out = self.encoder(torch.cat([battle, pokemon, mine], 1) + self.place)
+        out = out.float()
 
         allowed = mask.clone()
         allowed[:, 0] |= ~mask.any(-1)  # nothing to choose: a stand-in action, which is ignored
