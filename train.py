@@ -70,6 +70,8 @@ def main() -> None:
     if "policy" in saved:
         policy.load_state_dict(saved["policy"])
         optimizer.load_state_dict(saved["optimizer"])
+        for group in optimizer.param_groups:
+            group["lr"] = args.lr  # the saved optimizer would bring its old one back
     past = saved.get("past") or [copy.deepcopy(policy.state_dict())]
     old = Policy(**saved["config"]).to(device).eval()
     # On a GPU, compile the network: about twice as fast, after a minute or so at the start.
