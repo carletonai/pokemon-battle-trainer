@@ -22,6 +22,8 @@ in the order they appeared, all zeros until seen. The columns:
     CONFUSED, SUBSTITUTE, REFLECT, LIGHTSCREEN, RECHARGE, CHARGING  0 or 1
     FORM            the species it looks like, which Transform changes
     LASTMOVE        the last move it used since it came in
+    and for every Pokémon:
+    USED to USED+3  how many times it has picked each of those moves in front of the opponent
 
 SPECIES_NAMES and MOVE_NAMES turn the numbers into Showdown's ids. An action is 0-3 for a move
 slot of Showdown's request, or 4-9 to switch to that slot of the team.
@@ -39,10 +41,11 @@ import numpy as np
 HERE = Path(__file__).parent
 DATA = json.loads((HERE / "gen1_data.json").read_text())
 
-TOKENS, FEATURES, ACTIONS = 12, 34, 10
+TOKENS, FEATURES, ACTIONS = 12, 38, 10
 SPECIES, LEVEL, HP, MAXHP, STATUS, ASLEEP, RESTING, ACTIVE = range(8)
 MOVE, PP, STAT, BOOST = 8, 12, 16, 20
 CONFUSED, SUBSTITUTE, REFLECT, LIGHTSCREEN, RECHARGE, CHARGING, FORM, LASTMOVE = range(26, 34)
+USED = 34
 STATUSES = ["", "slp", "psn", "brn", "frz", "par", "tox", "fnt"]
 BOOSTS = ["atk", "def", "spe", "spa", "accuracy", "evasion"]
 
@@ -231,6 +234,7 @@ class View:
                 side.active["status"] = 2  # Toxic becomes plain poison on the bench
             species, level = _details(rest[0])
             new = {"species": species, "level": level, "moves": [], "asleep": 0, "resting": 0}
+            new["used"] = {}  # move -> times picked
             side.active = pokemon = side.pokemon.setdefault(name, new)
             side.sent.append(name)
             side.leave()
@@ -251,9 +255,11 @@ class View:
             move = _MOVES[_id(rest[0])]
             called = any(t.startswith("[from]") for t in tags) or side.flags[CHARGING]
             called = called or side.transformed or side.thawed or move in side.mimic
-            if not called and move != _MOVES["struggle"] and move not in pokemon["moves"]:
-                if len(pokemon["moves"]) < 4:
+            if not called and move != _MOVES["struggle"]:
+                if move not in pokemon["moves"] and len(pokemon["moves"]) < 4:
                     pokemon["moves"].append(move)
+                if move in pokemon["moves"]:
+                    pokemon["used"][move] = min(255, pokemon["used"].get(move, 0) + 1)
             side.lastmove, side.flags[CHARGING] = move, 0
         elif kind == "cant":
             if rest[0] == "slp":
@@ -309,6 +315,7 @@ class View:
             row[MAXHP] = top or shown["maxhp"]  # a fainted Pokémon's condition is just "0 fnt"
             moves = [_MOVES[m] for m in pokemon["moves"]]
             row[MOVE : MOVE + len(moves)] = moves
+            row[USED : USED + len(moves)] = [shown.get("used", {}).get(m, 0) for m in moves]
             row[STAT : STAT + 4] = [pokemon["stats"][k] for k in ("atk", "def", "spe", "spa")]
             if not row[HP]:
                 continue
@@ -324,6 +331,7 @@ class View:
             row[SPECIES], row[LEVEL] = pokemon["species"], pokemon["level"]
             row[HP], row[MAXHP], row[STATUS] = pokemon["hp"], 100, pokemon["status"]
             row[MOVE : MOVE + len(pokemon["moves"])] = pokemon["moves"]
+            row[USED : USED + len(pokemon["moves"])] = [pokemon["used"][m] for m in pokemon["moves"]]
             if pokemon["hp"]:
                 row[ASLEEP], row[RESTING] = pokemon["asleep"], pokemon["resting"]
                 if pokemon is theirs.active:

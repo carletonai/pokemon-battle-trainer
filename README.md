@@ -129,6 +129,23 @@ python parity.py
 
 Showdown plays 2,000 battles and the fast engine replays them with the same teams, random numbers and choices. After every turn, the two must agree exactly on the battle and on what each player sees and may do. It takes about half a minute. Run it after updating Showdown or the engine. `python parity.py --help` lists the bigger checks.
 
+## Train the Player
+
+The Player is a small neural network that learns by battling itself on the fast engine, so build that first.
+
+```bash
+pip install torch
+python train.py
+```
+
+It plays 1,024 battles at once and prints a line after every round. Stop it with Ctrl-C whenever you like: it saves to `data/player.pt` and carries on from there next time. Use a machine with an NVIDIA GPU.
+
+With the battle server running, see how it does:
+
+```bash
+python arena.py --bots player heuristics
+```
+
 ## The plan
 
 - **Arena** runs battles and keeps score.

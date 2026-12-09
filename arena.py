@@ -32,8 +32,16 @@ FOUL_PLAY = "foul-play"
 FOUL_PLAY_DIR = Path(__file__).parent / "foul-play"
 FOUL_PLAY_PYTHON = FOUL_PLAY_DIR / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 
+# The Player we train needs PyTorch and a trained network, so it is only loaded when named.
+# See "Train the Player" in the README.
+PLAYER = "player"
+
 
 def new_player(bot: str) -> Player:
+    if bot == PLAYER:
+        from player import PPOPlayer
+
+        BOTS[PLAYER] = PPOPlayer
     return BOTS[bot](
         # A new name each time, or Showdown puts us back into an old unfinished battle.
         AccountConfiguration(f"arena {secrets.token_hex(4)}", None),
@@ -106,10 +114,10 @@ async def main() -> None:
     parser.add_argument(
         "--bots",
         nargs="+",
-        choices=[*BOTS, FOUL_PLAY],
+        choices=[*BOTS, PLAYER, FOUL_PLAY],
         default=list(BOTS),
         metavar="BOT",
-        help=f"bots to battle, from {', '.join([*BOTS, FOUL_PLAY])} (default: all but the slow {FOUL_PLAY})",
+        help=f"bots to battle, from {', '.join([*BOTS, PLAYER, FOUL_PLAY])} (default: the first three)",
     )
     args = parser.parse_args()
     n, bots = args.battles, list(dict.fromkeys(args.bots))
@@ -117,6 +125,8 @@ async def main() -> None:
         parser.error("--bots needs at least two different bots")
     if FOUL_PLAY in bots and not FOUL_PLAY_PYTHON.exists():
         sys.exit('Foul Play is not installed. See "Battle Foul Play" in the README.')
+    if PLAYER in bots and not (Path(__file__).parent / "data/player.pt").exists():
+        sys.exit('No trained Player. See "Train the Player" in the README.')
     if not server_is_up():
         sys.exit('No Showdown server on localhost:8000. See "Run a battle" in the README.')
 
