@@ -188,7 +188,10 @@ class Policy(nn.Module):
         mine = slots[torch.arange(batch), active.argmax(-1)] * active.any(-1)[:, None, None]
         mine = mine + self.legal(mask[:, :4].long())
         battle = pokemon.new_zeros(batch, 1, pokemon.shape[-1])
-        out = self.encoder(torch.cat([battle, pokemon, mine], 1) + self.place)
+        # On a GPU the transformer runs in 16-bit numbers: it is where the time goes
+        with torch.autocast(obs.device.type, dtype=torch.bfloat16, enabled=obs.is_cuda):
+            out = self.encoder(torch.cat([battle, pokemon, mine], 1) + self.place)
+        out = out.float()
 
         allowed = mask.clone()
         allowed[:, 0] |= ~mask.any(-1)  # nothing to choose: a stand-in action, which is ignored
