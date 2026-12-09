@@ -174,7 +174,7 @@ def main() -> None:
             if done_rounds % args.keep == 0:
                 past.append(copy.deepcopy(policy.state_dict()))
                 if len(past) > PAST:
-                    del past[random.randrange(1, len(past) - 1)]  # keep the first and the newest
+                    del past[random.randrange(len(past) - 1)]  # any but the newest
                 save()
             print(
                 f"{total / 1e6:8.2f}M steps  {n * steps / (time.time() - start):7,.0f} a second  "
