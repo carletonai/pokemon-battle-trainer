@@ -75,7 +75,7 @@ def main() -> None:
     past = saved.get("past") or [copy.deepcopy(policy.state_dict())]
     old = Policy(**saved["config"]).to(device).eval()
     # On a GPU, compile the network: about twice as fast, after a minute or so at the start.
-    # fast shares policy's weights, and falls back to policy if compiling fails.
+    # fast shares policy's weights. If compiling the forward pass fails, it runs uncompiled.
     torch._dynamo.config.suppress_errors = True
     fast = torch.compile(policy, dynamic=False) if device == "cuda" else policy
     total = saved["steps"]
