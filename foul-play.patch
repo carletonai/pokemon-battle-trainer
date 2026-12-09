@@ -1,5 +1,18 @@
+diff --git a/fp/battle/inference.py b/fp/battle/inference.py
+index 81220a0..fcb11e4 100644
+--- a/fp/battle/inference.py
++++ b/fp/battle/inference.py
+@@ -191,6 +191,8 @@ def check_speed_ranges(battle, msg_lines):
+         number_of_moves == 1
+         and moves[0][0].startswith(battle.opponent.name)
+         and moves[0][1][constants.ID] != "pursuit"
++        # "No Move" is not one: the search had nothing to pick
++        and normalize_name(battle.user.last_selected_move.move) in all_move_json
+     ):
+         moves.append(
+             (
 diff --git a/fp/battle/state.py b/fp/battle/state.py
-index 5603abd..e498e9a 100644
+index 5603abd..6475bb8 100644
 --- a/fp/battle/state.py
 +++ b/fp/battle/state.py
 @@ -67,6 +67,14 @@ boost_multiplier_lookup = {
@@ -17,20 +30,28 @@ index 5603abd..e498e9a 100644
  class Battle:
      def __init__(self, battle_tag):
          self.battle_tag = battle_tag
-@@ -352,6 +360,11 @@ class Battler:
+@@ -352,6 +360,19 @@ class Battler:
              constants.CAN_TERASTALLIZE, False
          )
  
 +        # gen1: an asleep, frozen or partially trapped pkmn is only offered "Fight",
 +        # which is not a move. Keep the moves it already has for the search
 +        if only_fight_is_offered(request_json):
++            # Ditto can lack some or all of them: its list is emptied when it leaves
++            # transformed, and a transformed one only has the moves its target had
++            # shown. Its entry in the team names them all
++            for pkmn_dict in request_json[constants.SIDE][constants.POKEMON]:
++                if pkmn_dict[constants.ACTIVE]:
++                    for move_name in pkmn_dict[constants.MOVES]:
++                        if not self.active.get_move(move_name):
++                            self.active.add_move(move_name)
 +            return
 +
          # request JSON gives detailed information about the moves
          # available to the active pkmn. Take those as the source of truth
          self.active.moves.clear()
 diff --git a/fp/modes/base.py b/fp/modes/base.py
-index 3d2c4dc..4f6d9ef 100644
+index 3d2c4dc..b861d6b 100644
 --- a/fp/modes/base.py
 +++ b/fp/modes/base.py
 @@ -6,7 +6,13 @@ import random
@@ -61,3 +82,29 @@ index 3d2c4dc..4f6d9ef 100644
  
          if battle.user.active.can_mega_evo and mega:
              message = "{} {}".format(message, constants.MEGA)
+@@ -190,7 +200,9 @@ def format_decision(battle, decision):
+         if tera:
+             message = "{} {}".format(message, constants.TERASTALLIZE)
+ 
+-        if battle.user.active.get_move(decision).can_z:
++        # the search answers "No Move" when the pkmn has no move it can pick
++        move = battle.user.active.get_move(decision)
++        if move is not None and move.can_z:
+             message = "{} {}".format(message, constants.ZMOVE)
+ 
+     return [message, str(battle.rqid)]
+diff --git a/fp/search/poke_engine_helpers.py b/fp/search/poke_engine_helpers.py
+index 81d3957..20c29e2 100644
+--- a/fp/search/poke_engine_helpers.py
++++ b/fp/search/poke_engine_helpers.py
+@@ -117,7 +117,9 @@ def battler_to_poke_engine_side(
+     if battler.last_used_move.move.startswith("switch "):
+         last_used_move = "switch:0"
+     elif battler.last_used_move.move:
+-        pkmn_moves = [m.name for m in battler.active.moves]
++        # gen1: the list can hold a fifth name (a move called by Mirror Move, or the one
++        # "Fight" makes a thawed pkmn use), and the engine is only given the first 4
++        pkmn_moves = [m.name for m in battler.active.moves][:4]
+         for i, move in enumerate(pkmn_moves):
+             if move == battler.last_used_move.move:
+                 last_used_move = "move:{}".format(i)
