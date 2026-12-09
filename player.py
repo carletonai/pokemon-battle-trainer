@@ -30,6 +30,7 @@ TIMES = dict.fromkeys(["slash", "razorleaf", "crabhammer"], 1.9)
 TIMES |= {"explosion": 2, "selfdestruct": 2, "doublekick": 2, "twineedle": 2, "pinmissile": 3}
 BY_LEVEL = ["seismictoss", "nightshade"]  # take the user's level in HP
 HALVES = ["superfang"]  # takes half the HP that is left
+WAVE = fast_env._MOVES["thunderwave"]  # obeys one line of the type chart: it cannot touch Ground
 
 # The opponent's next action as the player can name it: a move by its number (0 when all it can
 # do is carry on), then a switch to the first to sixth Pokémon it has shown, then to a new one.
@@ -71,10 +72,9 @@ class Policy(nn.Module):
         times = torch.tensor([float(TIMES.get(m, 1)) for m in MOVE_NAMES])
         by_level = torch.tensor([m in BY_LEVEL for m in MOVE_NAMES])
         halves = torch.tensor([m in HALVES for m in MOVE_NAMES])
-        # the type chart does not apply to those, to Counter, or to a move without power,
-        # except that Thunder Wave cannot touch Ground
-        plain = by_level | halves | torch.tensor([m == "counter" for m in MOVE_NAMES])
-        plain |= (kind[:, 15] == 0) & torch.tensor([m != "thunderwave" for m in MOVE_NAMES])
+        # the type chart does not apply to those, to Counter, or to a move without power
+        plain = by_level | halves | (kind[:, 15] == 0)
+        plain |= torch.tensor([m == "counter" for m in MOVE_NAMES])
         for name, table in [("times", times), ("by_level", by_level), ("halves", halves)]:
             self.register_buffer(name, table, persistent=False)
         self.register_buffer("plain", plain, persistent=False)
@@ -156,7 +156,8 @@ class Policy(nn.Module):
         foe_types = types.gather(1, foe[..., None].expand(-1, -1, 2))[:, :, None]
         move_type = self.move_type[moves]
         plain = self.plain[moves]
-        works = self.chart[move_type[..., None], foe_types].prod(-1).masked_fill(plain, 1)
+        works = self.chart[move_type[..., None], foe_types].prod(-1)
+        works = works.masked_fill(plain & ((moves != WAVE) | (works > 0)), 1)
         boost = (move_type[..., None] == types[:, :, None]).any(-1) & (move_type < 15) & ~plain
         special = self.special[move_type]
         foe_stats = stats.gather(1, foe[..., None].expand(-1, -1, 4))
