@@ -174,7 +174,7 @@ static void watch(Env *e, const uint8_t *p) {
 			}
 			p += 2;
 			break;
-		case L_DAMAGE: p += p[6] == 5 ? 8 : 7; break;
+		case L_DAMAGE: p += 7; break;
 		case L_HEAL: p += p[6] == 2 ? 8 : 7; break;
 		case L_STATUS:
 			if (arg & SLP) s->asleep[slot] = s->recharge = 0;
@@ -210,7 +210,9 @@ static void watch(Env *e, const uint8_t *p) {
 }
 
 static pkmn_result update(Env *e, pkmn_choice c1, pkmn_choice c2) {
-	uint8_t log[264] = {0};  // an update logs at most 180 bytes; watch() reads just past the end
+	// 256 bytes is what pkmn/engine recommends: logging more takes Metronome, which random
+	// battles do not have. watch() reads just past the end
+	uint8_t log[264] = {0};
 	pkmn_gen1_log_options to = {log, 256};
 	pkmn_gen1_battle_options options;
 	pkmn_gen1_battle_options_set(&options, &to, NULL, NULL);
@@ -255,14 +257,16 @@ static int actions(Env *e, int p, uint8_t *mask) {
 	memset(choice, 0, ACTIONS);
 	for (int i = 0; i < n; i++) {
 		int kind = legal[i] & 3, data = legal[i] >> 2;
-		// "move 0" is Showdown's lone Fight or Struggle button
+		// "move 0" is Showdown's lone Struggle button
 		if (kind == PKMN_CHOICE_MOVE) choice[data ? data - 1 : 0] = legal[i], picks |= data;
 		if (kind == PKMN_CHOICE_SWITCH) choice[4 + side[ORDER_AT + data - 1] - 1] = legal[i];
 	}
 	for (int a = 0; a < ACTIONS; a++) mask[a] = choice[a] != 0;
-	// no PP either when the Pokémon is locked into a move
+	// no PP either when the Pokémon is asleep or frozen (the engine then offers "move 1" alone,
+	// Showdown's lone Fight button), or when it is locked into a move
+	if (!picks || (side[24 * (side[ORDER_AT] - 1) + STATUS_AT] & (SLP | FRZ))) return 0;
 	memcpy(&volatiles, side + ACTIVE_AT + VOLATILES_AT, 8);
-	return picks && !(volatiles & (RECHARGING | RAGE | THRASHING | IS_CHARGING));
+	return !(volatiles & (RECHARGING | RAGE | THRASHING | IS_CHARGING));
 }
 
 static void observe(Env *e, int16_t *obs, uint8_t *mask) {
