@@ -217,10 +217,10 @@ static void watch(Env *e, const uint8_t *p) {
 }
 
 static pkmn_result update(Env *e, pkmn_choice c1, pkmn_choice c2) {
-	// 256 bytes is what pkmn/engine recommends: logging more takes Metronome, which random
-	// battles do not have. watch() reads just past the end
-	uint8_t log[264] = {0};
-	pkmn_gen1_log_options to = {log, 256};
+	// The longest log takes Metronome and Mirror Move calling each other: 289 bytes.
+	// watch() reads just past the end
+	uint8_t log[328] = {0};
+	pkmn_gen1_log_options to = {log, 320};
 	pkmn_gen1_battle_options options;
 	pkmn_gen1_battle_options_set(&options, &to, NULL, NULL);
 	pkmn_result result = pkmn_gen1_battle_update(&e->battle, c1, c2, &options);
