@@ -97,19 +97,18 @@ The patch adds an import that Metamon is missing. The pinned PyTorch and the fla
 
 ## Build the fast engine
 
-The battle server plays about 2,000 turns a second, far too slow to train on. [pkmn/engine](https://github.com/pkmn/engine) plays Gen 1 hundreds of times faster, inside Python. Building it needs [Zig](https://ziglang.org/download/) 0.17 and has only been tried on Linux.
+The battle server plays about 2,000 turns a second, far too slow to train on. [pkmn/engine](https://github.com/pkmn/engine) plays Gen 1 hundreds of times faster, inside Python. Building it needs [Zig](https://ziglang.org) 0.18.0-dev.1708, a development build ([Linux download](https://ziglang.org/builds/zig-x86_64-linux-0.18.0-dev.1708+99ab0934a.tar.xz)), and has only been tried on Linux.
 
 ```bash
 git clone https://github.com/pkmn/engine
 cd engine
-git checkout 1986dd9
-git apply ../engine.patch
+git checkout 49af0e5
 zig build -Dshowdown -Dlog -Dpic -Doptimize=ReleaseFast
 cd ..
 zig cc -O2 -shared -fPIC -Iengine/zig-out/include fast_env.c engine/zig-out/lib/libpkmn-showdown.a -o libfast_env.so
 ```
 
-The patch teaches the engine the Gen 1 rules that Showdown changed in 2026: how Counter works, and the "Fight" button for sleeping and frozen Pokémon. Then, in Python:
+Then, in Python:
 
 ```python
 from fast_env import FastEnv
