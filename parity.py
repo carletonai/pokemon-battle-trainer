@@ -9,6 +9,8 @@ from what Showdown sent each player. Run it again after updating Showdown or the
     python parity.py --games 100000
     python parity.py --stress         small teams built around the rare cases
     python parity.py --teams          the team builder against Showdown's, on 40,000 battles
+    python parity.py --ou             Gen 1 OU: level 100, any moves a Pokémon can learn there
+    python parity.py --ou --any       any Pokémon with any moves, the ones OU bans too
 """
 
 from __future__ import annotations
@@ -51,14 +53,14 @@ COLUMNS += "CONFUSED SUBSTITUTE REFLECT LIGHTSCREEN RECHARGE CHARGING FORM LASTM
 COLUMNS += ["USED"] * 4
 
 
-def pokemon_bytes(species, level, stats, moves, status="") -> np.ndarray:
+def pokemon_bytes(species, level, stats, moves, status="", types=None) -> np.ndarray:
     """One Pokémon the way the engine stores it. moves is a list of (id, PP)."""
     b = np.zeros(24, np.uint8)
     b[:10].view("<u2")[:] = stats
     for k, (move, pp) in enumerate(moves):
         b[10 + 2 * k], b[11 + 2 * k] = fast_env._MOVES[move], pp
     b[18:20] = b[:2]  # full HP
-    types = [fast_env._TYPES.index(t) for t in DATA["pokemon"][species]["types"]]
+    types = [fast_env._TYPES.index(t) for t in types or DATA["pokemon"][species]["types"]]
     b[20] = 0x20 if status == "frz" else 0
     b[21:] = fast_env._SPECIES[species], types[0] | types[-1] << 4, level
     return b
@@ -69,7 +71,7 @@ def engine_battle(game: dict) -> np.ndarray:
     raw = np.zeros(384, np.uint8)
     for side, team in zip((0, 184), game["teams"]):
         for i, p in enumerate(team):
-            mon = pokemon_bytes(p["species"], p["level"], p["stats"], p["moves"], p["status"])
+            mon = pokemon_bytes(*(p[k] for k in "species level stats moves status types".split()))
             raw[side + 24 * i : side + 24 * i + 24] = mon
             raw[side + 176 + i] = i + 1
     raw[376:].view("<u2")[:] = game["seed"][::-1]
@@ -131,16 +133,17 @@ def visible(log: list, player: str) -> list:
     return out
 
 
-def check(env: FastEnv, game: dict, stats: Counter) -> dict | None:
+def check(env: FastEnv, game: dict, stats: Counter, random_sets=True) -> dict | None:
     """Replays one Showdown game in the engine. Returns the first difference, or None."""
     lib, state, obs, mask, result = env.lib, env.state.ctypes, env.obs, env.mask, env.result
 
     def fail(kind, step, detail):
         return {"game": game["game"], "kind": kind, "step": step, "detail": detail}
 
-    # the set table must describe every Pokémon Showdown built; note which set each one has
+    # the set table must describe every random-battle Pokémon Showdown built; note which set
+    # each one has
     truth = {}, {}
-    for side, team in zip(truth, game["teams"]):
+    for side, team in zip(truth, game["teams"] if random_sets else []):
         for p in team:
             sets = DATA["pokemon"][p["species"]]["sets"]
             moves = sorted(m for m, _ in p["moves"])
@@ -175,6 +178,9 @@ def check(env: FastEnv, game: dict, stats: Counter) -> dict | None:
         if int(result[0]) != winner:
             return fail("result", i, [winner, int(result[0])])
         stats["updates"] += 1
+        for line in step["log"]:
+            if line.startswith("|move|"):
+                stats["move " + line.split("|")[3]] += 1
         if winner:
             break
 
@@ -190,7 +196,7 @@ def check(env: FastEnv, game: dict, stats: Counter) -> dict | None:
                 where = [(int(r), int(c)) for r, c in np.argwhere(want_obs != mine)]
                 detail = [(p + 1, r, COLUMNS[c], want_obs[r, c], mine[r, c]) for r, c in where]
                 return fail("observation (player, row, column, Showdown, engine)", i, detail)
-            for row, chance in zip(mine[6:], fast_env.beliefs(mine)):
+            for row, chance in zip(mine[6:], fast_env.beliefs(mine) if random_sets else []):
                 if row[SPECIES] and not chance[truth[1 - p][int(row[SPECIES])]] > 0:
                     return fail("beliefs rule out the real set", i, [p + 1, row.tolist()])
             stats["observations"] += 1
@@ -212,7 +218,7 @@ def worker(job: tuple) -> tuple:
     stats, failures = Counter(), []
     for line in node.stdout:
         game = json.loads(line)
-        failure = check(env, game, stats)
+        failure = check(env, game, stats, "--ou" not in flags)
         stats["games"] += 1
         if failure:  # keep the log around it, as player 1 saw it
             failure["log"] = []
@@ -240,6 +246,8 @@ def check_games(first: int, games: int, flags: list) -> bool:
         print("\n".join(f"    {x}" for x in f["log"][-30:]))
     games, updates, observations = stats["games"], stats["updates"], stats["observations"]
     print(f"\n{games:,} games, {updates:,} updates, {observations:,} observations")
+    used = sorted((n, key[5:]) for key, n in stats.items() if key.startswith("move "))
+    print(f"{len(used)} different moves were used, the rarest ({used[0][1]}) {used[0][0]:,} times")
     print(f"{len(failures):,} games differ" if failures else "everything matches Showdown")
     print(f"  RECHARGE was out of date in {stats['recharge']:,} of them:")
     print("  a flinch cancels a recharge without telling the players")
@@ -294,7 +302,10 @@ if __name__ == "__main__":
     parser.add_argument("--first", type=int, default=0, help="first game's number, its seed")
     parser.add_argument("--stress", action="store_true", help="small teams for the rare cases")
     parser.add_argument("--teams", action="store_true", help="check the team builder instead")
+    parser.add_argument("--ou", action="store_true", help="Gen 1 OU teams with any legal moves")
+    parser.add_argument("--any", action="store_true", help="with --ou: any moves, banned ones too")
     args = parser.parse_args()
     if args.teams:
         sys.exit(not check_teams(40000))
-    sys.exit(not check_games(args.first, args.games, ["--stress"] * args.stress))
+    flags = ["--stress"] * args.stress + ["--ou"] * args.ou + ["--any"] * args.any
+    sys.exit(not check_games(args.first, args.games, flags))
