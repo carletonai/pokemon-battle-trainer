@@ -210,7 +210,9 @@ static void watch(Env *e, const uint8_t *p) {
 }
 
 static pkmn_result update(Env *e, pkmn_choice c1, pkmn_choice c2) {
-	uint8_t log[264] = {0};  // an update logs at most 180 bytes; watch() reads just past the end
+	// 256 bytes is what pkmn/engine recommends: logging more takes Metronome, which random
+	// battles do not have. watch() reads just past the end
+	uint8_t log[264] = {0};
 	pkmn_gen1_log_options to = {log, 256};
 	pkmn_gen1_battle_options options;
 	pkmn_gen1_battle_options_set(&options, &to, NULL, NULL);
