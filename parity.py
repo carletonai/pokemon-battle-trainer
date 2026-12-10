@@ -39,8 +39,10 @@ from fast_env import (
 )
 
 # Showdown's name for the engine's volatile bits that should agree after every update
-VOLATILES = {"twoturnmove": 4, "confusion": 7, "substitute": 10, "mustrecharge": 11}
-VOLATILES |= {"lightscreen": 15, "reflect": 16}
+VOLATILES = {"bide": 0, "lockedmove": 1, "twoturnmove": 4}
+VOLATILES |= {"invulnerability": 6, "confusion": 7, "mist": 8, "focusenergy": 9, "substitute": 10}
+VOLATILES |= {"mustrecharge": 11, "rage": 12, "leechseed": 13, "lightscreen": 15, "reflect": 16}
+VOLATILES |= {"residualdmg": 14}
 TRANSFORMED = 17
 STATUS_BITS = {7: "slp", 8: "psn", 16: "brn", 32: "frz", 64: "par"}
 COLUMNS = "SPECIES LEVEL HP MAXHP STATUS ASLEEP RESTING ACTIVE".split() + ["MOVE"] * 4 + ["PP"] * 4
@@ -105,11 +107,13 @@ def state_differences(step: dict, raw: np.ndarray) -> list:
             "boosts": [b - 16 if b > 7 else b for b in boosts],
             "stats": active[2:10].view("<u2").tolist(),
             "volatiles": sorted(v for v, bit in VOLATILES.items() if volatiles >> bit & 1),
+            "disabled": bool(volatiles >> 56 & 7),
             "species": SPECIES_NAMES[active[10]],
             "transformed": bool(volatiles >> TRANSFORMED & 1),
         }
         theirs = dict(showdown, stats=showdown["stats"] or mine["stats"])
         theirs["volatiles"] = sorted(v for v in showdown["volatiles"] if v in VOLATILES)
+        theirs["disabled"] = "disable" in showdown["volatiles"]
         d += [(f"p{s + 1} active {k}", theirs[k], v) for k, v in mine.items() if theirs[k] != v]
     return d
 
