@@ -58,6 +58,7 @@ _TYPES = [*_TYPES.split(), "Dragon"]  # in the engine's order
 _WEAK = ["Electric", "Psychic", "Water", "Ice", "Ground", "Fire"]
 _FLAGS = {"confusion": CONFUSED, "substitute": SUBSTITUTE, "reflect": REFLECT}
 _FLAGS["lightscreen"] = LIGHTSCREEN
+_TRAPPING = {_MOVES[m] for m in ("bind", "wrap", "firespin", "clamp")}
 
 # Every set a random-battle Pokémon can have, indexed by species number then set:
 # its chance, its moves and its stats (HP, Attack, Defense, Speed, Special).
@@ -225,6 +226,9 @@ class View:
             for side in self.sides.values():
                 side.thawed = 0
                 side.flags[CHARGING] &= 1  # the move did not come out: it hurt itself
+        if kind == "-clearallboost":  # Haze
+            for side in self.sides.values():
+                side.boosts = [0] * 6
         if len(line) < 3 or line[2][:2] not in self.sides or ": " not in line[2]:
             return
         side, name, rest = self.sides[line[2][:2]], _name(line[2]), line[3:]
@@ -261,12 +265,14 @@ class View:
                 if move in pokemon["moves"]:
                     pokemon["used"][move] = min(255, pokemon["used"].get(move, 0) + 1)
             side.lastmove, side.flags[CHARGING] = move, 0
+            if move in _TRAPPING:  # even a miss spares the target its recharge
+                self.sides["p1" if line[2][:2] == "p2" else "p2"].flags[RECHARGE] = 0
         elif kind == "cant":
             if rest[0] == "slp":
                 pokemon["asleep"] += 1
-            elif rest[0] == "par":
+            elif rest[0] in ("par", "Disable"):
                 side.flags[CHARGING] = 0
-            elif rest[0] in ("flinch", "recharge"):
+            elif rest[0] in ("partiallytrapped", "flinch", "recharge"):
                 side.flags[RECHARGE] = 0
         elif kind == "-status":
             pokemon["status"] = STATUSES.index(rest[0])

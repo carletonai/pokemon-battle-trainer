@@ -158,6 +158,7 @@ static void watch(Env *e, const uint8_t *p) {
 			s->lastmove = arg, s->charging = 0;
 			if (arg == BIND || arg == WRAP || arg == FIRESPIN || arg == CLAMP) {
 				if (!(p[3] == 1 && p[4] == arg)) s->trapping = 1;  // not a later turn of it
+				e->shown[s == e->shown].recharge = 0;  // even a miss spares the target that
 			}
 			p += p[3] == 1 ? 5 : 4;
 			break;
@@ -168,8 +169,8 @@ static void watch(Env *e, const uint8_t *p) {
 			break;
 		case L_CANT:
 			if (arg == 0) s->asleep[slot]++;            // asleep
-			if (arg == 2) s->charging = 0;              // fully paralysed
-			if (arg == 4 || arg == 6) s->recharge = 0;  // flinched, or recharged
+			if (arg == 2 || arg == 5) s->charging = 0;  // fully paralysed, or the move is disabled
+			if (arg == 3 || arg == 4 || arg == 6) s->recharge = 0;  // trapped, flinched, recharged
 			p += arg == 5 ? 3 : 2;
 			break;
 		case L_TURN:
