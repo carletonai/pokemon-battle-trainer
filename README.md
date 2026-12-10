@@ -128,6 +128,12 @@ python parity.py
 
 Showdown plays 2,000 battles and the fast engine replays them with the same teams, random numbers and choices. After every turn, the two must agree exactly on the battle and on what each player sees and may do. It takes about half a minute. Run it after updating Showdown or the engine. `python parity.py --help` lists the bigger checks.
 
+```bash
+python parity.py --ou
+```
+
+The same check for Gen 1 OU: full teams at level 100 with any moves a Pokémon can learn, so every Gen 1 move gets played. It leaves out one Showdown bug the engine does not copy: after a Substitute breaks, a later Metronome or Mirror Move can go wrong.
+
 ## Train the Player
 
 The Player is a small neural network that learns by battling itself on the fast engine, so build that first.
