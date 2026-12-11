@@ -1,14 +1,16 @@
-// Showdown's half of parity.py. Plays seeded Gen 1 random battles in the Showdown clone and prints
-// one JSON line per game: the teams, then for every update both choices, the battle log, both
+// Showdown's half of parity.py. Plays seeded Gen 1 battles in the Showdown clone and prints one
+// JSON line per game: the teams, then for every update both choices, the battle log, both
 // requests, the state and the random seed.
-//   node parity.js <first game> <games> [--stress]
+//   node parity.js <first game> <games> [--stress] [--ou] [--any]
 //   node parity.js teams <battles>     how often the team builder picks each Pokémon and set
 'use strict';
 const SD = __dirname + '/pokemon-showdown/dist/sim';
 const { Battle } = require(SD + '/battle');
 const { Teams } = require(SD + '/teams');
 const { PRNG } = require(SD + '/prng');
-const FORMAT = 'gen1randombattle';
+const { Dex } = require(SD + '/dex');
+const OU = process.argv.includes('--ou'), ANY = process.argv.includes('--any');
+const FORMAT = OU ? 'gen1ou' : 'gen1randombattle';
 
 // A small generator for the players' choices and for seeds, separate from the battle's own.
 function mulberry(a) {
@@ -123,14 +125,48 @@ function stressTeam(generator, wanted, random) {
 	return team.sort(() => random() - 0.5);
 }
 
+// --ou: what a Gen 1 OU battle can hold. Six Pokémon at level 100 with full stats, each with any
+// four moves it can learn and OU allows.
+const dex = Dex.mod('gen1'), rules = Dex.formats.getRuleTable(Dex.formats.get('gen1ou'));
+const OU_POOL = !OU ? [] : dex.species.all().filter(s => s.num >= 1 && s.num <= 151 && !s.forme)
+	.filter(s => ANY || !rules.isBannedSpecies(s)).map(species => {
+		const moves = new Set();
+		for (const { learnset } of dex.species.getFullLearnset(species.id)) {
+			for (const [move, sources] of Object.entries(learnset)) {
+				const legal = sources.some(source => source[0] === '1') && !rules.isBanned('move:' + move);
+				if (legal) moves.add(move);
+			}
+		}
+		return { species: species.name, moves: [...moves] };
+	});
+// --any: any Pokémon with any moves, banned or not. Both teams draw from the same eight moves, so
+// that the same ones keep meeting.
+const EVERY = dex.moves.all().filter(m => m.num >= 1 && m.num < 165).map(m => m.id);
+const full = value => Object.fromEntries(['hp', 'atk', 'def', 'spa', 'spd', 'spe'].map(s => [s, value]));
+
+function ouTeam(random, few) {
+	const pool = [...OU_POOL], team = [];
+	const take = list => list.splice(Math.floor(random() * list.length), 1)[0];
+	while (team.length < 6) {
+		const { species, moves } = take(pool), left = [...(few || moves)], mine = [];
+		while (mine.length < 4 && left.length) mine.push(take(left));
+		team.push({ name: species, species, moves: mine, level: 100, evs: full(252), ivs: full(30),
+			ability: 'No Ability', item: '', gender: false, shiny: false });
+	}
+	return team;
+}
+
 function play(g, stress) {
 	const random = mulberry(g * 2654435761 >>> 0);
 	const style = g % 3;  // 0: any legal choice, 1: mostly moves, 2: almost always moves
-	const generator = Teams.getGenerator(FORMAT, newSeed(random));
+	const generator = Teams.getGenerator('gen1randombattle', newSeed(random));
 	const [want1, want2, options = {}] = stress ? RECIPES[g % RECIPES.length] : [];
-	const team1 = stress ? stressTeam(generator, want1, random) : generator.getTeam();
+	const few = ANY && [...EVERY].sort(() => random() - 0.5).slice(0, 8);
+	const build = want => OU ? ouTeam(random, few) : stress ? stressTeam(generator, want, random) :
+		generator.getTeam();
+	const team1 = build(want1);
 	generator.setSeed(newSeed(random));
-	const team2 = stress ? stressTeam(generator, want2, random) : generator.getTeam();
+	const team2 = build(want2);
 	const seed = newSeed(random);
 	const battle = new Battle({ formatid: FORMAT, seed: seed.join(','), strictChoices: true });
 	splitStreams(battle, newSeed(random).join(','));
@@ -164,6 +200,10 @@ function play(g, stress) {
 			if (options.late) battle.turn = 990;
 			teams = battle.sides.map(team);
 		} else {
+			// Showdown remembers a broken Substitute into later turns, and a Metronome or Mirror
+			// Move then calls a move that hits once or an Explosion that spares its user. The
+			// engine does not copy that bug, so forget it here to compare everything else.
+			for (const side of battle.sides) side.active[0].subFainted = null;
 			battle.makeChoices(...choices.map(c => c === 'pass' ? '' : c));
 		}
 		steps.push({

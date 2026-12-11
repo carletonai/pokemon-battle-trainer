@@ -18,11 +18,12 @@ enum { STATS = 0, MOVES = 10, CUR_HP = 18, STATUS_AT = 20, SPECIES_AT = 21, TYPE
 // in the active Pokémon
 enum { FORM_AT = 10, BOOSTS_AT = 12, VOLATILES_AT = 16, ACTIVE_MOVES = 24 };
 // bits of its volatiles
-enum { THRASHING = 1 << 1, IS_CHARGING = 1 << 4, CONFUSION = 1 << 7, HAS_SUBSTITUTE = 1 << 10,
-       RECHARGING = 1 << 11, RAGE = 1 << 12, HAS_LIGHTSCREEN = 1 << 15, HAS_REFLECT = 1 << 16 };
+enum { BIDE = 1 << 0, THRASHING = 1 << 1, IS_CHARGING = 1 << 4, BINDING = 1 << 5,
+       CONFUSION = 1 << 7, HAS_SUBSTITUTE = 1 << 10, RECHARGING = 1 << 11, RAGE = 1 << 12,
+       HAS_LIGHTSCREEN = 1 << 15, HAS_REFLECT = 1 << 16 };
 // bits of a status; EXT marks Toxic and Rest
 enum { SLP = 7, PSN = 8, BRN = 16, FRZ = 32, PAR = 64, EXT = 128 };
-enum { DITTO = 132, STRUGGLE = 165 };
+enum { DITTO = 132, BIND = 20, WRAP = 35, FIRESPIN = 83, CLAMP = 128, STRUGGLE = 165 };
 
 // The entries of the engine's log of an update (src/lib/common/protocol.zig), the binary twin
 // of Showdown's battle log
@@ -40,6 +41,7 @@ typedef struct {
 	// the active Pokémon only, cleared when it leaves. charging is 1 from a move's first turn
 	// until the move comes out, or 2 once confusion puts that in doubt for the turn
 	uint8_t lastmove, recharge, charging, thawed, transformed;
+	uint8_t trapping;        // 1 on the turn it starts a trapping move, one more every turn after
 	uint64_t mimic[4];       // moves it copied with Mimic, one bit each
 } Shown;
 
@@ -130,7 +132,7 @@ static void team(Env *e, uint8_t *side, int *ditto) {
 }
 
 static void leave(Shown *s) {
-	s->lastmove = s->recharge = s->charging = s->thawed = s->transformed = 0;
+	s->lastmove = s->recharge = s->charging = s->thawed = s->transformed = s->trapping = 0;
 	memset(s->mimic, 0, sizeof s->mimic);
 }
 
@@ -154,6 +156,10 @@ static void watch(Env *e, const uint8_t *p) {
 				if (known[k] == arg && s->used[slot][k] < 255) s->used[slot][k]++;
 			}
 			s->lastmove = arg, s->charging = 0;
+			if (arg == BIND || arg == WRAP || arg == FIRESPIN || arg == CLAMP) {
+				if (!(p[3] == 1 && p[4] == arg)) s->trapping = 1;  // not a later turn of it
+				e->shown[s == e->shown].recharge = 0;  // even a miss spares the target that
+			}
 			p += p[3] == 1 ? 5 : 4;
 			break;
 		case L_SWITCH:
@@ -163,14 +169,15 @@ static void watch(Env *e, const uint8_t *p) {
 			break;
 		case L_CANT:
 			if (arg == 0) s->asleep[slot]++;            // asleep
-			if (arg == 2) s->charging = 0;              // fully paralysed
-			if (arg == 4 || arg == 6) s->recharge = 0;  // flinched, or recharged
+			if (arg == 2 || arg == 5) s->charging = 0;  // fully paralysed, or the move is disabled
+			if (arg == 3 || arg == 4 || arg == 6) s->recharge = 0;  // trapped, flinched, recharged
 			p += arg == 5 ? 3 : 2;
 			break;
 		case L_TURN:
 			for (int i = 0; i < 2; i++) {
 				e->shown[i].thawed = 0;
 				e->shown[i].charging &= 1;  // the move did not come out: it hurt itself
+				if (e->shown[i].trapping && e->shown[i].trapping < 255) e->shown[i].trapping++;
 			}
 			p += 2;
 			break;
@@ -210,10 +217,10 @@ static void watch(Env *e, const uint8_t *p) {
 }
 
 static pkmn_result update(Env *e, pkmn_choice c1, pkmn_choice c2) {
-	// 256 bytes is what pkmn/engine recommends: logging more takes Metronome, which random
-	// battles do not have. watch() reads just past the end
-	uint8_t log[264] = {0};
-	pkmn_gen1_log_options to = {log, 256};
+	// The longest log takes Metronome and Mirror Move calling each other: 289 bytes.
+	// watch() reads just past the end
+	uint8_t log[328] = {0};
+	pkmn_gen1_log_options to = {log, 320};
 	pkmn_gen1_battle_options options;
 	pkmn_gen1_battle_options_set(&options, &to, NULL, NULL);
 	pkmn_result result = pkmn_gen1_battle_update(&e->battle, c1, c2, &options);
@@ -249,24 +256,41 @@ static int nibble(int x) { return x & 8 ? (x & 15) - 16 : x & 15; }
 // The legal choices of player p as actions: 0-3 pick the request's move slot, 4-9 switch to a
 // team slot. Returns whether Showdown's request would list the moves' PP.
 static int actions(Env *e, int p, uint8_t *mask) {
-	const uint8_t *side = e->battle.bytes + SIDE * p;
+	const uint8_t *side = e->battle.bytes + SIDE * p, *foe = e->battle.bytes + SIDE * (p ^ 1);
+	const uint8_t *moves = side + ACTIVE_AT + ACTIVE_MOVES;
 	uint8_t *choice = e->choice[p];
-	pkmn_choice legal[16];
+	pkmn_choice legal[16], forced = 0;
 	int n = pkmn_gen1_battle_choices(&e->battle, p, e->kind[p], legal, 16), picks = 0;
-	uint64_t volatiles;
+	uint64_t mine, theirs;
 	memset(choice, 0, ACTIONS);
 	for (int i = 0; i < n; i++) {
 		int kind = legal[i] & 3, data = legal[i] >> 2;
 		// "move 0" is Showdown's lone Struggle button
-		if (kind == PKMN_CHOICE_MOVE) choice[data ? data - 1 : 0] = legal[i], picks |= data;
+		if (kind == PKMN_CHOICE_MOVE) choice[data ? data - 1 : 0] = forced = legal[i], picks |= data;
 		if (kind == PKMN_CHOICE_SWITCH) choice[4 + side[ORDER_AT + data - 1] - 1] = legal[i];
 	}
+	memcpy(&mine, side + ACTIVE_AT + VOLATILES_AT, 8);
+	memcpy(&theirs, foe + ACTIVE_AT + VOLATILES_AT, 8);
+	// The engine offers "move 1" alone, and Showdown one button without PP, when the Pokémon is
+	// asleep or frozen (Fight) or locked into a move
+	if ((side[24 * (side[ORDER_AT] - 1) + STATUS_AT] & (SLP | FRZ)) ||
+	    (mine & (RECHARGING | RAGE | THRASHING | IS_CHARGING | BIDE))) {
+		picks = 0;
+	} else if (forced && ((mine | theirs) & BINDING)) {
+		// Trapping moves are the same for one turn. How long they last is hidden, so from the
+		// second turn on Showdown lists every move to both players, and plays the forced one
+		// whichever they pick
+		int disabled = mine >> 56 & 7;
+		picks = 0;
+		if (e->shown[mine & BINDING ? p : p ^ 1].trapping > 2) {
+			for (int k = 0; k < 4; k++) {
+				picks |= moves[2 * k] && moves[2 * k + 1] && disabled != k + 1 ? 1 << k : 0;
+			}
+			for (int k = 0; picks && k < 4; k++) choice[k] = picks >> k & 1 ? forced : 0;
+		}
+	}
 	for (int a = 0; a < ACTIONS; a++) mask[a] = choice[a] != 0;
-	// no PP either when the Pokémon is asleep or frozen (the engine then offers "move 1" alone,
-	// Showdown's lone Fight button), or when it is locked into a move
-	if (!picks || (side[24 * (side[ORDER_AT] - 1) + STATUS_AT] & (SLP | FRZ))) return 0;
-	memcpy(&volatiles, side + ACTIVE_AT + VOLATILES_AT, 8);
-	return !(volatiles & (RECHARGING | RAGE | THRASHING | IS_CHARGING));
+	return picks != 0;
 }
 
 static void observe(Env *e, int16_t *obs, uint8_t *mask) {
