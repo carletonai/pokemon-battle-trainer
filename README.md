@@ -159,11 +159,11 @@ In Gen 1 OU each player brings their own team, so the Player practises with team
 export METAMON_CACHE_DIR="$PWD/data/metamon"
 metamon/.venv/bin/python -m metamon.data.download teams --formats gen1ou
 T=data/metamon/teams
-node ou_teams.js $T/hl_05_26 $T/hl_05_26 $T/gl_05_26 $T/modern_replays_v2 $T/paper_replays $T/paper_variety
+node ou_teams.js $T/hl_05_26 $T/hl_05_26 $T/gl_05_26 $T/modern_replays_v2 $T/paper_replays $T/paper_variety --except $T/competitive
 python train.py --ou --start data/player.pt
 ```
 
-`ou_teams.js` keeps the teams Showdown accepts and adds a quarter as many made-up ones. A folder named twice counts twice: `hl_05_26` holds the teams of the strongest players. `--start` begins from the random-battle Player, and the result goes to `data/player-ou.pt`. Most battles are against itself, a fifth against earlier copies and a twentieth against two simple bots.
+`ou_teams.js` keeps the teams Showdown accepts and adds a quarter as many made-up ones. A folder named twice counts twice: `hl_05_26` holds the teams of the strongest players. The `competitive` sample teams are left out, to test with. `--start` begins from the random-battle Player, and the result goes to `data/player-ou.pt`. Most battles are against itself, a fifth against earlier copies and a twentieth against two simple bots.
 
 With the battle server running, test it against a Metamon model:
 

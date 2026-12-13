@@ -1,6 +1,8 @@
 // Turns folders of Gen 1 OU teams (Showdown's team files, like the ones Metamon publishes) into
 // what the Player trains on:
-//   node ou_teams.js <folder>...        a folder named twice counts twice
+//   node ou_teams.js <folder>... [--except <folder>...]
+// A folder named twice counts twice. Teams that are also in a folder after --except are left
+// out, so that they can test the Player.
 // data/gen1ou_teams.bin gets every team Showdown accepts, as the engine stores it (six 24-byte
 // Pokémon), then a quarter as many made-up teams: six Pokémon picked as often as people pick
 // them, each with one of its sets. gen1ou_sets.json gets the sets each Pokémon is seen with most
@@ -34,11 +36,24 @@ function bytes(p) {
 	return b;
 }
 
+const args = process.argv.slice(2);
+const cut = args.includes('--except') ? args.indexOf('--except') : args.length;
+const id = name => name.toLowerCase().replace(/[^a-z0-9]/g, '');
+// a team whatever the order of its Pokémon and their moves
+const key = team =>
+	team.map(set => id(set.species) + ':' + set.moves.map(id).sort()).sort().join('|');
+const load = file => Teams.import(fs.readFileSync(file, 'utf8'));
+const kept = new Set(args.slice(cut + 1).flatMap(files).map(file => key(load(file))));
+
 const teams = [], seen = {};  // seen[species][moves] = [times, its bytes]
-let read = 0;
-for (const file of process.argv.slice(2).flatMap(files)) {
-	const team = Teams.import(fs.readFileSync(file, 'utf8'));
+let read = 0, out = 0;
+for (const file of args.slice(0, cut).flatMap(files)) {
+	const team = load(file);
 	read++;
+	if (team && kept.has(key(team))) {
+		out++;
+		continue;
+	}
 	// a team file that leaves the EVs out means all of them, as it does on the server
 	for (const set of team || []) if (!Object.values(set.evs).some(Boolean)) delete set.evs;
 	if (!team || team.length !== 6 || validator.validateTeam(team)) continue;
@@ -83,5 +98,5 @@ const lines = species.sort((a, b) => b[1] - a[1]).map(([id, total]) => {
 	return `  "${id}": ${JSON.stringify(sets.map(([moves, [n]]) => [+(n / total).toFixed(5), moves]))}`;
 });
 fs.writeFileSync(__dirname + '/gen1ou_sets.json', `{\n${lines.join(',\n')}\n}\n`);
-console.log(`${read} files, ${real} teams Showdown accepts, ${teams.length - real} made up, ` +
-	`${species.length} Pokémon`);
+console.log(`${read} files, ${out} left out, ${real} teams Showdown accepts, ` +
+	`${teams.length - real} made up, ${species.length} Pokémon`);
