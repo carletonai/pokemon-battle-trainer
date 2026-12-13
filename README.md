@@ -78,7 +78,7 @@ Foul Play thinks before it moves, so 500 battles against it take about 10 minute
 
 ## Run the Metamon models
 
-[Metamon](https://github.com/UT-Austin-RPL/metamon)'s trained models play Gen 1 OU, not random battles, so they are not in the arena yet. They need Linux, an NVIDIA GPU and Python 3.11. Newer Pythons fail.
+[Metamon](https://github.com/UT-Austin-RPL/metamon)'s trained models play Gen 1 OU, not random battles, so they are not in the arena. `ou_arena.py` plays the Player against them (see [Gen 1 OU](#gen-1-ou)). They need Linux, an NVIDIA GPU and Python 3.11. Newer Pythons fail.
 
 ```bash
 git clone https://github.com/UT-Austin-RPL/metamon
@@ -150,6 +150,28 @@ With the battle server running, see how it does:
 ```bash
 python arena.py --bots player heuristics
 ```
+
+### Gen 1 OU
+
+In Gen 1 OU each player brings their own team, so the Player practises with teams people have used. Metamon publishes them:
+
+```bash
+export METAMON_CACHE_DIR="$PWD/data/metamon"
+metamon/.venv/bin/python -m metamon.data.download teams --formats gen1ou
+T=data/metamon/teams
+node ou_teams.js $T/hl_05_26 $T/hl_05_26 $T/gl_05_26 $T/modern_replays_v2 $T/paper_replays $T/paper_variety
+python train.py --ou --start data/player.pt
+```
+
+`ou_teams.js` keeps the teams Showdown accepts and adds a quarter as many made-up ones. A folder named twice counts twice: `hl_05_26` holds the teams of the strongest players. `--start` begins from the random-battle Player, and the result goes to `data/player-ou.pt`. Most battles are against itself, a fifth against earlier copies and a twentieth against two simple bots.
+
+With the battle server running, test it against a Metamon model:
+
+```bash
+python ou_arena.py --opponent Minikazam --pairs 100
+```
+
+Both use Metamon's `competitive` sample teams, which the Player has not trained on. Each pair of teams is played twice, with the teams swapped.
 
 ## The plan
 
