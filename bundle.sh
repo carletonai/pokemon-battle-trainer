@@ -9,7 +9,8 @@ release=https://github.com/astral-sh/python-build-standalone/releases/download/2
 case $target in
     aarch64-apple-darwin) wheel=macosx_14_0_arm64 ;;
     aarch64-unknown-linux-gnu) wheel=manylinux_2_28_aarch64 ;;
-    *) wheel=manylinux_2_28_x86_64 ;;
+    x86_64-unknown-linux-gnu) wheel=manylinux_2_28_x86_64 ;;
+    *) echo "bundle.sh does not know the target $target" >&2; exit 1 ;;
 esac
 out=dist/$target
 rm -rf "$out"
