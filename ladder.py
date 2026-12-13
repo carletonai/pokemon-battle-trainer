@@ -22,6 +22,7 @@ from poke_env import AccountConfiguration, ServerConfiguration
 import player
 
 SITE = ServerConfiguration("wss://pkmn.bot/showdown/websocket", "https://pkmn.bot/action.php?")
+LOGIN_WAIT = 60  # seconds for a new connection to log in before it is dropped for another
 
 
 async def main() -> None:
@@ -48,7 +49,11 @@ async def main() -> None:
         del client.logger.handlers[:-1]  # poke-env adds a log handler per player
 
         async def send_team(us=us, client=client):
-            await client.logged_in.wait()
+            try:
+                await asyncio.wait_for(client.logged_in.wait(), LOGIN_WAIT)
+            except TimeoutError:  # the login failed, which poke-env only logs: hang up
+                await client.websocket.close()
+                return
             await client.set_team(us.next_team)
 
         # poke-env only sends a team when it searches or challenges, which a bot there never
