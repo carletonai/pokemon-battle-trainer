@@ -180,6 +180,16 @@ python train.py --ou --width 192 --layers 6 --teacher data/player-ou.pt --out da
 python ou_arena.py --opponent TaurosV0 --checkpoint data/player-ou-192.pt
 ```
 
+## Enter the arena
+
+The [pkmn.ai arena](https://pkmn.ai/arena/rules/) runs each bot as a program on a Mac with no internet: it reads Showdown's lines and writes its choices. `agent.py` is the Player in that form. It needs only numpy, because PyTorch is too big for the arena's size limit.
+
+```bash
+bash bundle.sh data/player-ou.pt
+```
+
+That writes `dist/player-aarch64-apple-darwin.tar.zst`, about 25 MiB, with its own Python inside. To try it on a Linux PC, `bash bundle.sh data/player-ou.pt x86_64-unknown-linux-gnu` builds the same thing there, and `dist/x86_64-unknown-linux-gnu/run` plays one battle on its input and output.
+
 ## The plan
 
 - **Arena** runs battles and keeps score.
