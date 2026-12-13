@@ -173,6 +173,13 @@ python ou_arena.py --opponent Minikazam --pairs 100
 
 Both use Metamon's `competitive` sample teams, which the Player has not trained on. Each pair of teams is played twice, with the teams swapped.
 
+A bigger network learns faster from a trained one than from nothing. It first copies the teacher's choices, then trains as usual:
+
+```bash
+python train.py --ou --width 192 --layers 6 --teacher data/player-ou.pt --out data/player-ou-192.pt
+python ou_arena.py --opponent TaurosV0 --checkpoint data/player-ou-192.pt
+```
+
 ## The plan
 
 - **Arena** runs battles and keeps score.

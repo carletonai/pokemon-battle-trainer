@@ -8,6 +8,10 @@
 In most battles the Player is on both sides. In the rest it meets its league: an earlier copy of
 itself, so that it keeps beating what it used to play, or a simple bot. Every line it prints is
 one round of battles and learning: how often it beat the earlier copy is the number to watch.
+
+A bigger network learns faster from a trained smaller one than from nothing. With --teacher it
+first only copies that network's choices in its own battles, then learns as usual while a pull
+toward the teacher fades away, and the teacher stays in its league.
 """
 
 from __future__ import annotations
@@ -24,7 +28,7 @@ import torch.nn.functional as F
 from torch.distributions import Categorical
 
 from fast_env import ACTIVE, FEATURES, MOVE, MOVE_NAMES, PP, SPECIES, FastEnv, ou_teams
-from player import CHECKPOINT, OU_CHECKPOINT, Policy
+from player import CHECKPOINT, OU_CHECKPOINT, Policy, load
 
 GAMMA, LAMBDA, CLIP = 1.0, 0.95, 0.2  # PPO's usual settings; only the end of a battle pays
 ENTROPY, GUESS = 0.01, 0.5  # how much trying things out and guessing the opponent count
@@ -72,6 +76,9 @@ def main() -> None:
     parser.add_argument("--keep", type=int, default=20, help="rounds between copies and saves")
     parser.add_argument("--ou", action="store_true", help="Gen 1 OU instead of random battles")
     parser.add_argument("--start", help="a new network starts from this file's, of the same width")
+    parser.add_argument("--teacher", help="a trained network, of any size, to learn from first")
+    parser.add_argument("--copy", type=float, default=100, help="million steps of only copying it")
+    parser.add_argument("--fade", type=float, default=100, help="million more with its pull fading")
     parser.add_argument("--out", help="default: data/player.pt, or data/player-ou.pt with --ou")
     args = parser.parse_args()
     args.out = args.out or str(OU_CHECKPOINT if args.ou else CHECKPOINT)
@@ -108,6 +115,8 @@ def main() -> None:
             group["lr"] = args.lr  # the saved optimizer would bring its old one back
     past = saved.get("past") or [copy.deepcopy(policy.state_dict())]
     old = Policy(**saved["config"]).to(device).eval()
+    teacher = load(args.teacher, device) if args.teacher else None
+    copy_until, fade_until = args.copy * 1e6, (args.copy + args.fade) * 1e6
     # On a GPU, compile the network: about twice as fast, after a minute or so at the start.
     # fast shares policy's weights. If compiling the forward pass fails, it runs uncompiled.
     torch._dynamo.config.suppress_errors = True
@@ -145,7 +154,7 @@ def main() -> None:
         obs, mask = obs.flatten(0, 1), mask.flatten(0, 1)
         scores, value, _ = fast(obs, mask)
         if len(copies):
-            scores[copies] = old(obs[copies], mask[copies])[0]
+            scores[copies] = rival(obs[copies], mask[copies])[0]
         if len(bots):
             scores[bots] = bot_scores(policy, obs[bots], mask[bots])
         return Categorical(logits=scores), value
@@ -156,6 +165,12 @@ def main() -> None:
         while not args.rounds or done_rounds < args.rounds:
             start = time.time()
             old.load_state_dict(random.choice(past))
+            # the copies' side: the teacher while it teaches, and now and then for good
+            taught = teacher is not None and total < fade_until
+            again = teacher is not None and random.random() * (len(past) + 1) < 1
+            rival = teacher if taught or again else old
+            copying = taught and total < copy_until
+            pull = 1.0 if copying else (fade_until - total) / max(args.fade * 1e6, 1) * taught
             games = won = won_bots = turns = 0
             for t in range(steps):
                 chances, b_value[t] = choose(obs, mask)
@@ -201,7 +216,17 @@ def main() -> None:
                     entropy = chances.entropy()[acting].mean()
                     guess_loss = F.cross_entropy(guesses, guess, ignore_index=-100)
                     loss = -gained[acting].mean() + 0.5 * F.mse_loss(value, want)
-                    loss = loss - ENTROPY * entropy + GUESS * guess_loss
+                    loss = loss - ENTROPY * entropy
+                    if taught:  # how far its choices are from the teacher's (KL)
+                        with torch.no_grad():
+                            its_scores, its_value, _ = teacher(o, m)
+                        its, mine = its_scores.log_softmax(-1), scores.log_softmax(-1)
+                        apart = its.exp() * torch.where(its.isfinite(), its - mine, 0)
+                        apart = apart.sum(-1)[acting].mean()
+                        if copying:
+                            loss = 0.5 * F.mse_loss(value, its_value)
+                        loss = loss + pull * apart
+                    loss = loss + GUESS * guess_loss
                     optimizer.zero_grad()
                     loss.backward()
                     torch.nn.utils.clip_grad_norm_(policy.parameters(), 0.5)
@@ -217,11 +242,13 @@ def main() -> None:
                 if len(past) > PAST:
                     del past[random.randrange(len(past) - 1)]  # any but the newest
                 save()
+            far = f"from its teacher {apart:.3f}  " if taught else ""
             print(
                 f"{total / 1e6:8.2f}M steps  {n * steps / (time.time() - start):7,.0f} a second  "
-                f"beat an earlier copy {won / max(vs_games, 1):4.0%}  "
+                f"beat {'its teacher' if rival is teacher else 'an earlier copy'} "
+                f"{won / max(vs_games, 1):4.0%}  "
                 f"a simple bot {won_bots / max(bot_games, 1):4.0%}  "
-                f"guessed its move {right:4.0%}  entropy {entropy:.2f}  "
+                f"guessed its move {right:4.0%}  entropy {entropy:.2f}  {far}"
                 f"value loss {value_loss:.3f}  {turns / max(games, 1):3.0f} turns a game",
                 flush=True,
             )
