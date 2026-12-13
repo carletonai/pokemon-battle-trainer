@@ -1,6 +1,6 @@
 // Writes gen1_data.json from the Showdown clone: every Gen 1 species and move in number order, each
-// move's type, power and accuracy, the type chart, and every set a random-battle Pokémon can get,
-// with its chance and final stats.
+// species' types and base stats, each move's PP, type, power and accuracy, the type chart, and
+// every set a random-battle Pokémon can get, with its chance and final stats.
 // Run it again after updating Showdown: node gen1_data.js
 'use strict';
 const fs = require('fs');
@@ -61,7 +61,6 @@ for (const id in pool) {
 	const sp = dex.species.get(id), level = pool[id].level || 80;
 	const sets = [...moveSets(pool[id])].map(([key, p]) => {
 		const set = key.split(',');
-		for (const m of set) pp[m] = Math.min(61, dex.moves.get(m).pp * 8 / 5);
 		return { chance: +p.toFixed(12), stats: stats(sp, level, set), moves: set };
 	});
 	pokemon[id] = {
@@ -77,6 +76,13 @@ const moveData = {}, chart = {};
 for (const id of moves) {
 	const m = dex.moves.get(id);
 	moveData[id] = [m.type, m.basePower, m.accuracy === true ? 100 : m.accuracy];
+	pp[id] = Math.min(61, m.pp * 8 / 5);
+}
+// every species' types and base HP, Attack, Defense, Speed and Special
+const dexTypes = {}, base = {};
+for (const id of species) {
+	const sp = dex.species.get(id), b = sp.baseStats;
+	dexTypes[id] = sp.types, base[id] = [b.hp, b.atk, b.def, b.spe, b.spa];
 }
 const types = new Set(species.flatMap(id => dex.species.get(id).types));
 for (const defender of types) {
@@ -89,7 +95,8 @@ for (const defender of types) {
 const json = JSON.stringify;
 const lines = Object.entries(pokemon).map(([id, p]) => `  ${json(id)}: ${json(p)}`);
 fs.writeFileSync(__dirname + '/gen1_data.json', `{\n "species": ${json(species)},\n` +
-	` "moves": ${json(moves)},\n "pp": ${json(pp)},\n "moveData": ${json(moveData)},\n` +
+	` "moves": ${json(moves)},\n "types": ${json(dexTypes)},\n "base": ${json(base)},\n` +
+	` "pp": ${json(pp)},\n "moveData": ${json(moveData)},\n` +
 	` "chart": ${json(chart)},\n "pokemon": {\n${lines.join(',\n')}\n }\n}\n`);
 const sets = Object.values(pokemon).reduce((n, p) => n + p.sets.length, 0);
 console.log(`gen1_data.json: ${lines.length} Pokémon, ${sets} sets`);

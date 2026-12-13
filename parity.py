@@ -32,10 +32,12 @@ from fast_env import (
     CHARGING,
     DATA,
     HERE,
+    LOCKED,
     MOVE_NAMES,
     RECHARGE,
     SPECIES,
     SPECIES_NAMES,
+    TRAPPING,
     FastEnv,
     View,
 )
@@ -51,6 +53,7 @@ COLUMNS = "SPECIES LEVEL HP MAXHP STATUS ASLEEP RESTING ACTIVE".split() + ["MOVE
 COLUMNS += ["STAT"] * 4 + ["BOOST"] * 6
 COLUMNS += "CONFUSED SUBSTITUTE REFLECT LIGHTSCREEN RECHARGE CHARGING FORM LASTMOVE".split()
 COLUMNS += ["USED"] * 4
+COLUMNS += "LEECHSEED TOXIC DISABLED LOCKED TRAPPING MIST FOCUSENERGY CONVERTED".split()
 
 
 def pokemon_bytes(species, level, stats, moves, status="", types=None) -> np.ndarray:
@@ -200,13 +203,16 @@ def check(env: FastEnv, game: dict, stats: Counter, random_sets=True) -> dict | 
                 if row[SPECIES] and not chance[truth[1 - p][int(row[SPECIES])]] > 0:
                     return fail("beliefs rule out the real set", i, [p + 1, row.tolist()])
             stats["observations"] += 1
-            # CHARGING and RECHARGE are worked out from what the players were told. CHARGING
-            # must still be right; RECHARGE can go out of date, so count how often
+            # CHARGING, RECHARGE, LOCKED and TRAPPING are worked out from what the players were
+            # told. CHARGING must still be right; the others can go out of date, so count how often
             hidden = int(env.battles[0, 184 * p + 160 : 184 * p + 168].view("<u8")[0])
             for row in mine[:6][mine[:6, ACTIVE] == 1]:
                 if row[CHARGING] != hidden >> VOLATILES["twoturnmove"] & 1:
                     return fail("CHARGING", i, [p + 1, int(row[CHARGING])])
                 stats["recharge"] += int(row[RECHARGE] != hidden >> VOLATILES["mustrecharge"] & 1)
+                locks = [hidden >> VOLATILES[v] & 1 for v in ("bide", "lockedmove", "rage")]
+                stats["locked"] += int(row[LOCKED] != ([0, *locks].index(1) if any(locks) else 0))
+                stats["trapping"] += int(not row[TRAPPING] and hidden >> 5 & 1)
     return None
 
 
@@ -251,6 +257,8 @@ def check_games(first: int, games: int, flags: list) -> bool:
     print(f"{len(failures):,} games differ" if failures else "everything matches Showdown")
     print(f"  RECHARGE was out of date in {stats['recharge']:,} of them:")
     print("  a flinch cancels a recharge without telling the players")
+    print(f"  LOCKED was out of date in {stats['locked']:,}, and TRAPPING missed a trapping move")
+    print(f"  in {stats['trapping']:,}")
     return not failures
 
 
