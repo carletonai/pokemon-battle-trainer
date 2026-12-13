@@ -132,7 +132,7 @@ class Policy(nn.Module):
             chance = self.set_chance[species] * torch.where(fits, 1.0, 1e-3).prod(-1)
         else:
             chance = self.set_chance[species] * fits.all(-1)
-        return chance / chance.sum(-1, keepdim=True).clamp(min=1e-9)
+        return chance / chance.sum(-1, keepdim=True).clamp(min=1e-30)
 
     def read(self, obs: torch.Tensor):
         """What the rules and the beliefs add to obs [B, 12, FEATURES], which is in whole numbers:
