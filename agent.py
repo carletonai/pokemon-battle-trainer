@@ -185,14 +185,18 @@ def main(weights):
     policy.scores(np.zeros((1, 12, 46), np.int64), np.ones((1, 10), bool))  # warm up
     print("/ready", flush=True)
 
-    view, request, tried, buffer = View(), None, [], b""
+    view, request, tried, refused, news, buffer = View(), None, [], False, set(), b""
     while True:
-        # A choice is due once a request wants one and nothing more is on its way: the turn's
-        # lines can come before the request or after it
-        if request and not select.select([0], [], [], 0.05)[0]:
+        # A choice is due once a request wants one and the lines that led to it are in. They can
+        # come before the request or after it, and end with the new turn, or with a faint when
+        # the request is for a replacement. A refused choice brings its request again alone.
+        told = refused or ("faint" if request and request.get("forceSwitch") else "turn") in news
+        if request and not select.select([0], [], [], 0.05 if told else 1)[0]:
             try:
                 view.see_request(request)
                 obs, mask = view.observation()
+                if not refused:
+                    tried = []  # a new choice: every action is worth trying
                 mask[tried] = False
                 scores, value = policy.scores(obs[None], mask[None])
                 chance = np.exp(scores[0] - scores[0].max())
@@ -204,7 +208,8 @@ def main(weights):
                 traceback.print_exc()
                 choice = "default"
             print(choice, flush=True)
-            request = None
+            request, refused = None, False
+            news.clear()
         chunk = os.read(0, 1 << 16)
         if not chunk:
             return
@@ -219,9 +224,11 @@ def main(weights):
                 request = json.loads(line[9:] or "null")
                 if request and request.get("wait"):
                     request = None
-            elif kind not in ("utm", "error", "inactive"):
+            elif kind == "error":
+                refused = True
+            elif kind not in ("utm", "inactive"):
                 view.message(parts)
-                tried = []  # the battle moved on: every action is worth trying again
+                news.add(kind)
 
 
 if __name__ == "__main__":
