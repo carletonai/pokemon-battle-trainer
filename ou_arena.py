@@ -14,6 +14,7 @@ import logging
 import os
 import random
 import secrets
+import signal
 import sys
 from pathlib import Path
 
@@ -73,6 +74,10 @@ async def match(opponent: str, mine: list[Path], theirs: list[Path]) -> list[flo
     for battle, file in zip(battles, theirs):  # did the model bring the team we planned?
         if not all(p.species in _id(file.read_text()) for p in battle.opponent_team.values()):
             sys.exit(f"{battle.battle_tag}: the model did not use {file.name}")
+    for battle in battles:  # a battle the model gave up or let the clock decide is no real win
+        gave_up = [m[2] for m in battle._replay_data if len(m) > 2 and m[1] == "-message"]
+        if any(text.endswith((" forfeited.", " lost due to inactivity.")) for text in gave_up):
+            print(f"{battle.battle_tag}: {gave_up[-1]}")
     return [1 if b.won else 0 if b.lost else 0.5 for b in battles]
 
 
@@ -85,6 +90,8 @@ async def main() -> None:
     parser.add_argument("--copies", type=int, default=4, help="copies of the model to run at once")
     parser.add_argument("--seed", type=int, default=0, help="for the choice of teams")
     args = parser.parse_args()
+    # stopped from outside: leave through every match's "finally", which stops its model
+    asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, sys.exit, "Stopped.")
     files = sorted(Path(args.teams).rglob("*_team"))
     if not METAMON_PYTHON.exists() or len(files) < 2:
         sys.exit('Metamon or its teams are missing. See "Run the Metamon models" in the README.')
@@ -93,7 +100,8 @@ async def main() -> None:
     player.PPOPlayer.policy = player.load(args.checkpoint)
     player.torch.set_num_threads(1)
 
-    pairs = [random.Random(args.seed + i).sample(files, 2) for i in range(args.pairs)]
+    draw = random.Random(args.seed)
+    pairs = [draw.sample(files, 2) for _ in range(args.pairs)]
     share = -(-len(pairs) // args.copies)
     jobs = []
     for k in range(0, len(pairs), share):
