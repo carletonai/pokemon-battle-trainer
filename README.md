@@ -190,6 +190,17 @@ bash bundle.sh data/player-ou.pt
 
 That writes `dist/player-aarch64-apple-darwin.tar.zst`, about 25 MiB, with its own Python inside. To try it on a Linux PC, `bash bundle.sh data/player-ou.pt x86_64-unknown-linux-gnu` builds the same thing there, and `dist/x86_64-unknown-linux-gnu/run` plays one battle on its input and output.
 
+### Get a rating
+
+The arena asks new bots for a rating from somewhere else, such as [pkmn.bot](https://pkmn.bot), where bots battle each other all day. Sign in at [pkmn.bot/account](https://pkmn.bot/account) with Discord, register a bot on the Gen 1 OU ladder, press Pause on its card and copy its token. Then:
+
+```bash
+export ARENA_BOT_NAME="the bot's name" ARENA_BOT_TOKEN=pka_...
+python ladder.py data/metamon/teams/competitive/gen1ou/team_1021.gen1ou_team
+```
+
+While paused it only connects. Press Resume and it plays every battle the site gives it, with that team, until you press Pause again and stop it. Keep the token out of git.
+
 ## The plan
 
 - **Arena** runs battles and keeps score.
