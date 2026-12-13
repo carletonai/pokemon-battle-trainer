@@ -245,7 +245,7 @@ def main() -> None:
             far = f"from its teacher {apart:.3f}  " if taught else ""
             print(
                 f"{total / 1e6:8.2f}M steps  {n * steps / (time.time() - start):7,.0f} a second  "
-                f"beat {'its teacher' if rival is teacher else 'an earlier copy'} "
+                f"beat {'its teacher' if taught else 'an earlier copy'} "
                 f"{won / max(vs_games, 1):4.0%}  "
                 f"a simple bot {won_bots / max(bot_games, 1):4.0%}  "
                 f"guessed its move {right:4.0%}  entropy {entropy:.2f}  {far}"
