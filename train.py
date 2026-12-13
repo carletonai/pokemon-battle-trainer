@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import copy
 import random
+import sys
 import time
 from pathlib import Path
 
@@ -70,7 +71,7 @@ def main() -> None:
     parser.add_argument("--bots", type=float, default=0.05, help="share against the simple bots")
     parser.add_argument("--keep", type=int, default=20, help="rounds between copies and saves")
     parser.add_argument("--ou", action="store_true", help="Gen 1 OU instead of random battles")
-    parser.add_argument("--start", help="a new network starts from this file's, even a smaller one")
+    parser.add_argument("--start", help="a new network starts from this file's, of the same width")
     parser.add_argument("--out", help="default: data/player.pt, or data/player-ou.pt with --ou")
     args = parser.parse_args()
     args.out = args.out or str(OU_CHECKPOINT if args.ou else CHECKPOINT)
@@ -89,6 +90,8 @@ def main() -> None:
         # where that keeps the answers the same: columns the old network never read
         mine = policy.state_dict()
         start = torch.load(args.start, map_location=device, weights_only=True)["policy"]
+        if start["place"].shape != mine["place"].shape:
+            sys.exit(f"{args.start} has another width: give its --width")
         for name, old in start.items():
             if name in mine and mine[name].dim() == old.dim():
                 corner = tuple(slice(min(a, b)) for a, b in zip(mine[name].shape, old.shape))
