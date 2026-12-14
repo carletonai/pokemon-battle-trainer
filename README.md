@@ -165,6 +165,8 @@ python train.py --ou --start data/player.pt
 
 `ou_teams.js` keeps the teams Showdown accepts and adds a quarter as many made-up ones. A folder named twice counts twice: `hl_05_26` holds the teams of the strongest players. The `competitive` sample teams are left out, to test with. `--start` begins from the random-battle Player, and the result goes to `data/player-ou.pt`. Most battles are against itself, a fifth against earlier copies and a twentieth against two simple bots.
 
+When it stops gaining on its earlier copies, carry on with smaller steps: `python train.py --ou --lr 1e-4`. That took the Player from 46% to 54% against TaurosV0 in 21 million steps.
+
 With the battle server running, test it against a Metamon model:
 
 ```bash
