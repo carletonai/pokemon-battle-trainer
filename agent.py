@@ -153,7 +153,8 @@ class Lite:
             y = y @ w[name + "self_attn.in_proj_weight"].T + w[name + "self_attn.in_proj_bias"]
             y = y.reshape(batch, tokens, 3, 4, -1).transpose(2, 0, 3, 1, 4)
             q, key, v = y  # each [B, 4 heads, tokens, width / 4]
-            weights = q @ key.transpose(0, 1, 3, 2) / (width // 4) ** 0.5  # a Python number keeps float32
+            # divided by Python numbers, here and below, so that the arrays stay float32
+            weights = q @ key.transpose(0, 1, 3, 2) / (width // 4) ** 0.5
             weights = np.exp(weights - weights.max(-1, keepdims=True))
             y = (weights / weights.sum(-1, keepdims=True)) @ v
             y = y.transpose(0, 2, 1, 3).reshape(batch, tokens, width)
