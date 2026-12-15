@@ -21,3 +21,6 @@ __pycache__/
 
 # Secrets
 .env
+
+# The arena bundle, built by bundle.sh
+/dist/

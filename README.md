@@ -78,7 +78,7 @@ Foul Play thinks before it moves, so 500 battles against it take about 10 minute
 
 ## Run the Metamon models
 
-[Metamon](https://github.com/UT-Austin-RPL/metamon)'s trained models play Gen 1 OU, not random battles, so they are not in the arena yet. They need Linux, an NVIDIA GPU and Python 3.11. Newer Pythons fail.
+[Metamon](https://github.com/UT-Austin-RPL/metamon)'s trained models play Gen 1 OU, not random battles, so they are not in the arena. `ou_arena.py` plays the Player against them (see [Gen 1 OU](#gen-1-ou)). They need Linux, an NVIDIA GPU and Python 3.11. Newer Pythons fail.
 
 ```bash
 git clone https://github.com/UT-Austin-RPL/metamon
@@ -150,6 +150,60 @@ With the battle server running, see how it does:
 ```bash
 python arena.py --bots player heuristics
 ```
+
+### Gen 1 OU
+
+In Gen 1 OU each player brings their own team, so the Player practises with teams people have used. Metamon publishes them:
+
+```bash
+export METAMON_CACHE_DIR="$PWD/data/metamon"
+metamon/.venv/bin/python -m metamon.data.download teams --formats gen1ou
+T=data/metamon/teams
+node ou_teams.js $T/hl_05_26 $T/hl_05_26 $T/gl_05_26 $T/modern_replays_v2 $T/paper_replays $T/paper_variety --except $T/competitive
+python train.py --ou --start data/player.pt
+```
+
+`ou_teams.js` keeps the teams Showdown accepts and adds a quarter as many made-up ones. A folder named twice counts twice: `hl_05_26` holds the teams of the strongest players. The `competitive` sample teams are left out, to test with. `--start` begins from the random-battle Player, and the result goes to `data/player-ou.pt`. Most battles are against itself, a fifth against earlier copies and a twentieth against two simple bots.
+
+When it stops gaining on its earlier copies, carry on with smaller steps: `python train.py --ou --lr 1e-4`. That took the Player from 46% to 54% against TaurosV0 in 21 million steps.
+
+With the battle server running, test it against a Metamon model:
+
+```bash
+python ou_arena.py --opponent Minikazam --pairs 100
+```
+
+Both use Metamon's `competitive` sample teams, which the Player has not trained on. Each pair of teams is played twice, with the teams swapped.
+
+Before each choice the Player looks ahead (`lookahead.py`). It fills in what it cannot see eight times over, taking the opponent's hidden Pokémon from a team people bring that has the ones shown. In each it plays its likeliest actions on the fast engine, six turns with the network choosing for both sides, and asks the network who is winning. Against TaurosV0 that took it from 51.9% to 57.3%, over 1,200 battles each. `--ahead 0` plays the network alone.
+
+A bigger network learns faster from a trained one than from nothing. It first copies the teacher's choices, then trains as usual:
+
+```bash
+python train.py --ou --width 192 --layers 6 --teacher data/player-ou.pt --out data/player-ou-192.pt
+python ou_arena.py --opponent TaurosV0 --checkpoint data/player-ou-192.pt
+```
+
+## Enter the arena
+
+The [pkmn.ai arena](https://pkmn.ai/arena/rules/) runs each bot as a program on a Mac with no internet: it reads Showdown's lines and writes its choices. `agent.py` is the Player in that form. It needs only numpy, because PyTorch is too big for the arena's size limit. `bundle.sh` also builds the fast engine for the Mac, for the look-ahead, so it needs Zig, the fast engine and the teams as above. Should that library not load there, the agent plays the network alone.
+
+```bash
+bash bundle.sh data/player-ou.pt
+```
+
+That writes `dist/player-aarch64-apple-darwin.tar.zst`, about 26 MiB, with its own Python inside. To try it on a Linux PC, `bash bundle.sh data/player-ou.pt x86_64-unknown-linux-gnu` builds the same thing there, and `dist/x86_64-unknown-linux-gnu/run` plays one battle on its input and output.
+
+### Get a rating
+
+The arena asks new bots for a rating from somewhere else, such as [pkmn.bot](https://pkmn.bot), where bots battle each other all day. Sign in at [pkmn.bot/account](https://pkmn.bot/account) with Discord, register a bot on the Gen 1 OU ladder, press Pause on its card and copy its token. Then:
+
+```bash
+export ARENA_BOT_NAME="the bot's name" ARENA_BOT_TOKEN=pka_...
+python ladder.py data/metamon/teams/competitive/gen1ou/team_1021.gen1ou_team
+```
+
+While paused it only connects. Press Resume and it plays every battle the site gives it, with that team, until you press Pause again and stop it. Keep the token out of git.
 
 ## The plan
 
