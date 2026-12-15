@@ -153,14 +153,14 @@ class Lite:
             y = y @ w[name + "self_attn.in_proj_weight"].T + w[name + "self_attn.in_proj_bias"]
             y = y.reshape(batch, tokens, 3, 4, -1).transpose(2, 0, 3, 1, 4)
             q, key, v = y  # each [B, 4 heads, tokens, width / 4]
-            weights = q @ key.transpose(0, 1, 3, 2) / np.sqrt(width // 4)
+            weights = q @ key.transpose(0, 1, 3, 2) / (width // 4) ** 0.5  # a Python number keeps float32
             weights = np.exp(weights - weights.max(-1, keepdims=True))
             y = (weights / weights.sum(-1, keepdims=True)) @ v
             y = y.transpose(0, 2, 1, 3).reshape(batch, tokens, width)
             x = x + self.linear(name + "self_attn.out_proj", y)
             y = _norm(x, w[name + "norm2.weight"], w[name + "norm2.bias"])
             y = self.linear(name + "linear1", y)
-            x = x + self.linear(name + "linear2", y * 0.5 * (1 + _erf(y / np.sqrt(2))))  # GELU
+            x = x + self.linear(name + "linear2", y * 0.5 * (1 + _erf(y / 2**0.5)))  # GELU
         x = _norm(x, w["encoder.norm.weight"], w["encoder.norm.bias"])
 
         allowed = mask.copy()
