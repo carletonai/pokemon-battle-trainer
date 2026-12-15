@@ -16,6 +16,9 @@ guesses the opponent's next action. The guess is only there to make it think abo
 
 from __future__ import annotations
 
+import traceback
+
+import numpy as np
 import torch
 from torch import nn
 
@@ -254,6 +257,13 @@ try:
     from poke_env.player import Player, SingleBattleOrder
 except ImportError:  # training does not need poke-env
     Player = object
+try:  # a look ahead needs the fast engine and the teams ou_teams.js wrote
+    import lookahead
+
+    lookahead.teams()
+except OSError as error:
+    lookahead, NO_LOOKAHEAD = None, error  # the reason, for whoever asks for a look ahead
+RNG = np.random.default_rng()
 
 
 class PPOPlayer(Player):
@@ -262,6 +272,12 @@ class PPOPlayer(Player):
     for a thousand turns."""
 
     policy = None  # shared by every copy
+    ahead = 0  # in Gen 1 OU, the turns to look ahead before each choice: see lookahead.py
+
+    def run(self, obs, mask):
+        with torch.no_grad():
+            scores, value, _ = self.policy(torch.tensor(obs), torch.tensor(mask))
+        return scores.numpy(), value.numpy()
 
     def choose_move(self, battle):
         if PPOPlayer.policy is None:
@@ -270,7 +286,12 @@ class PPOPlayer(Player):
         obs, mask, view = fast_env.observe(battle)
         if not mask.any():
             return self.choose_random_move(battle)
-        with torch.no_grad():
-            scores, _, _ = self.policy(torch.tensor(obs)[None], torch.tensor(mask)[None])
-        action = torch.distributions.Categorical(logits=scores).sample()
+        obs, mask = obs[None], mask[None]
+        scores = self.run(obs, mask)[0]
+        if lookahead and self.ahead > 0 and self.policy.ou:
+            try:
+                scores = lookahead.search(self.run, obs, mask, scores, RNG, self.ahead)[0]
+            except Exception:  # a bug there must not cost the battle: the network's own choice
+                traceback.print_exc()
+        action = torch.distributions.Categorical(logits=torch.tensor(scores)).sample()
         return SingleBattleOrder("/choose " + view.choice(int(action)))

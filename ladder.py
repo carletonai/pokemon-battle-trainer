@@ -29,11 +29,15 @@ async def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("team", help="the team to bring: a Showdown team file")
     parser.add_argument("--checkpoint", default=str(player.OU_CHECKPOINT), help="the Player to use")
+    parser.add_argument("--ahead", type=int, default=6, help="turns to look ahead; 0 for none")
     args = parser.parse_args()
     name, token = os.environ.get("ARENA_BOT_NAME"), os.environ.get("ARENA_BOT_TOKEN")
     if not name or not token:
         sys.exit("Set ARENA_BOT_NAME and ARENA_BOT_TOKEN: see the top of this file.")
     player.PPOPlayer.policy = player.load(args.checkpoint)  # before the first battle's clock runs
+    player.PPOPlayer.ahead = args.ahead
+    if args.ahead > 0 and not player.lookahead:
+        sys.exit(f"No look-ahead here ({player.NO_LOOKAHEAD}). --ahead 0 plays the network alone.")
     player.torch.set_num_threads(1)
     team = Path(args.team).read_text()
 

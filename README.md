@@ -175,6 +175,8 @@ python ou_arena.py --opponent Minikazam --pairs 100
 
 Both use Metamon's `competitive` sample teams, which the Player has not trained on. Each pair of teams is played twice, with the teams swapped.
 
+Before each choice the Player looks ahead (`lookahead.py`). It fills in what it cannot see eight times over, taking the opponent's hidden Pokémon from a team people bring that has the ones shown. In each it plays its likeliest actions on the fast engine, six turns with the network choosing for both sides, and asks the network who is winning. Against TaurosV0 that took it from 51.9% to 57.3%, over 1,200 battles each. `--ahead 0` plays the network alone.
+
 A bigger network learns faster from a trained one than from nothing. It first copies the teacher's choices, then trains as usual:
 
 ```bash

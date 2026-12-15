@@ -89,6 +89,7 @@ async def main() -> None:
     parser.add_argument("--teams", default=str(TEAMS), help="folder of team files")
     parser.add_argument("--copies", type=int, default=4, help="copies of the model to run at once")
     parser.add_argument("--seed", type=int, default=0, help="for the choice of teams")
+    parser.add_argument("--ahead", type=int, default=6, help="turns to look ahead; 0 for none")
     args = parser.parse_args()
     # stopped from outside: leave through every match's "finally", which stops its model
     asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, sys.exit, "Stopped.")
@@ -98,6 +99,9 @@ async def main() -> None:
     if not server_is_up():
         sys.exit('No Showdown server on localhost:8000. See "Run a battle" in the README.')
     player.PPOPlayer.policy = player.load(args.checkpoint)
+    player.PPOPlayer.ahead = args.ahead
+    if args.ahead > 0 and not player.lookahead:
+        sys.exit(f"No look-ahead here ({player.NO_LOOKAHEAD}). --ahead 0 plays the network alone.")
     player.torch.set_num_threads(1)
 
     draw = random.Random(args.seed)
