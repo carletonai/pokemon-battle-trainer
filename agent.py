@@ -177,12 +177,26 @@ def export(checkpoint, path):
 
     policy = player.load(checkpoint)
     arrays = {**dict(policy.named_buffers()), **policy.state_dict()}
-    np.savez(path, **{name: a.numpy() for name, a in arrays.items()}, **policy.config)
+    arrays = {name: a.numpy() for name, a in arrays.items()}
+    if policy.ou:  # the teams the look-ahead guesses from
+        if not player.lookahead:
+            sys.exit(f"No look-ahead here, so no teams to pack: {player.NO_LOOKAHEAD}")
+        arrays["teams"] = player.lookahead.teams()
+    np.savez(path, **arrays, **policy.config)
 
 
 def main(weights):
     policy = Lite(weights)
     rng = np.random.default_rng()
+    lookahead = None
+    if policy.ou:
+        try:  # a look ahead, when the engine is there to play it on
+            import lookahead
+
+            lookahead.TEAMS = policy.w["teams"]
+        except (OSError, KeyError):  # say why not, and play the network alone
+            traceback.print_exc()
+            lookahead = None
     policy.scores(np.zeros((1, 12, 46), np.int64), np.ones((1, 10), bool))  # warm up
     print("/ready", flush=True)
 
@@ -199,7 +213,13 @@ def main(weights):
                 if not refused:
                     tried = []  # a new choice: every action is worth trying
                 mask[tried] = False
-                scores, value = policy.scores(obs[None], mask[None])
+                obs, mask = obs[None], mask[None]
+                scores, value = policy.scores(obs, mask)
+                if lookahead:
+                    try:
+                        scores = lookahead.search(policy.scores, obs, mask, scores, rng)[0]
+                    except Exception:  # the network's own choice
+                        traceback.print_exc()
                 chance = np.exp(scores[0] - scores[0].max())
                 action = int(rng.choice(len(chance), p=chance / chance.sum()))
                 tried.append(action)

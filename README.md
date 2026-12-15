@@ -186,13 +186,13 @@ python ou_arena.py --opponent TaurosV0 --checkpoint data/player-ou-192.pt
 
 ## Enter the arena
 
-The [pkmn.ai arena](https://pkmn.ai/arena/rules/) runs each bot as a program on a Mac with no internet: it reads Showdown's lines and writes its choices. `agent.py` is the Player in that form. It needs only numpy, because PyTorch is too big for the arena's size limit.
+The [pkmn.ai arena](https://pkmn.ai/arena/rules/) runs each bot as a program on a Mac with no internet: it reads Showdown's lines and writes its choices. `agent.py` is the Player in that form. It needs only numpy, because PyTorch is too big for the arena's size limit. `bundle.sh` also builds the fast engine for the Mac, for the look-ahead, so it needs Zig, the fast engine and the teams as above. Should that library not load there, the agent plays the network alone.
 
 ```bash
 bash bundle.sh data/player-ou.pt
 ```
 
-That writes `dist/player-aarch64-apple-darwin.tar.zst`, about 25 MiB, with its own Python inside. To try it on a Linux PC, `bash bundle.sh data/player-ou.pt x86_64-unknown-linux-gnu` builds the same thing there, and `dist/x86_64-unknown-linux-gnu/run` plays one battle on its input and output.
+That writes `dist/player-aarch64-apple-darwin.tar.zst`, about 26 MiB, with its own Python inside. To try it on a Linux PC, `bash bundle.sh data/player-ou.pt x86_64-unknown-linux-gnu` builds the same thing there, and `dist/x86_64-unknown-linux-gnu/run` plays one battle on its input and output.
 
 ### Get a rating
 
