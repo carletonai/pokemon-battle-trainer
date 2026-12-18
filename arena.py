@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import logging
 import os
 import secrets
@@ -31,6 +32,7 @@ BOTS = {
 FOUL_PLAY = "foul-play"
 FOUL_PLAY_DIR = Path(__file__).parent / "foul-play"
 FOUL_PLAY_PYTHON = FOUL_PLAY_DIR / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+FOUL_PLAY_SETS = FOUL_PLAY_DIR / "fp" / "data" / "pkmn_sets_cache" / f"{FORMAT}.json"
 
 # The Player we train needs PyTorch and a trained network, so it is only loaded when named.
 # See "Train the Player" in the README.
@@ -75,8 +77,33 @@ async def run_foul_play(username: str, opponent: str, n: int) -> None:
         sys.exit(f"\n{errors.decode(errors='replace')}\nFoul Play stopped with the error above.")
 
 
+def foul_play_sets_ok() -> bool:
+    try:  # a failed download leaves {}, and a stopped copy can leave the file cut short
+        return bool(json.loads(FOUL_PLAY_SETS.read_text()))
+    except (OSError, ValueError):
+        return False
+
+
+async def fetch_foul_play_sets() -> None:
+    """Have Foul Play download its random-battle sets once, before several copies race to."""
+    if foul_play_sets_ok():
+        return
+    FOUL_PLAY_SETS.unlink(missing_ok=True)
+    process = await asyncio.create_subprocess_exec(
+        FOUL_PLAY_PYTHON, "-c",
+        f"from fp.data.sets.randbats import get_randbats_sets_file; get_randbats_sets_file({FORMAT!r})",
+        cwd=FOUL_PLAY_DIR,
+        stderr=asyncio.subprocess.PIPE,
+    )  # fmt: skip
+    _, errors = await process.communicate()
+    if process.returncode or not foul_play_sets_ok():
+        FOUL_PLAY_SETS.unlink(missing_ok=True)
+        sys.exit(f"\n{errors.decode(errors='replace')}\nFoul Play could not get its sets.")
+
+
 async def battle_foul_play(bot: str, n: int) -> list[Player]:
     """Battle a bot against Foul Play n times and return the players that hold the results."""
+    await fetch_foul_play_sets()
     # Foul Play plays one battle at a time and thinks for a fixed time each turn, so
     # run several copies, but leave two cores free or it gets less thinking done.
     # Each copy gets its own player because Showdown stops at 3 waiting challenges.

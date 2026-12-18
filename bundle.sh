@@ -17,7 +17,7 @@ rm -rf "$out"
 mkdir -p "$out"
 curl -sSL "$release/cpython-3.12.16+20261211-$target-install_only_stripped.tar.gz" | tar -xz -C "$out"
 python -m pip download --quiet --no-deps --only-binary=:all: --python-version 3.12 \
-    --platform "$wheel" -d "$out/wheel" numpy
+    --platform "$wheel" -d "$out/wheel" numpy==2.5.5
 unzip -q "$out"/wheel/numpy-*.whl -d "$out/python/lib/python3.12/site-packages"
 # what the Player does not need
 rm -rf "$out/wheel" "$out"/python/{include,share} \
