@@ -77,13 +77,18 @@ async def run_foul_play(username: str, opponent: str, n: int) -> None:
         sys.exit(f"\n{errors.decode(errors='replace')}\nFoul Play stopped with the error above.")
 
 
+def foul_play_sets_ok() -> bool:
+    try:  # a failed download leaves {}, and a stopped copy can leave the file cut short
+        return bool(json.loads(FOUL_PLAY_SETS.read_text()))
+    except (OSError, ValueError):
+        return False
+
+
 async def fetch_foul_play_sets() -> None:
     """Have Foul Play download its random-battle sets once, before several copies race to."""
-    try:
-        json.loads(FOUL_PLAY_SETS.read_text())
+    if foul_play_sets_ok():
         return
-    except (OSError, ValueError):  # not there yet, or cut short by a copy that was stopped
-        FOUL_PLAY_SETS.unlink(missing_ok=True)
+    FOUL_PLAY_SETS.unlink(missing_ok=True)
     process = await asyncio.create_subprocess_exec(
         FOUL_PLAY_PYTHON, "-c",
         f"from fp.data.sets.randbats import get_randbats_sets_file; get_randbats_sets_file({FORMAT!r})",
@@ -91,7 +96,8 @@ async def fetch_foul_play_sets() -> None:
         stderr=asyncio.subprocess.PIPE,
     )  # fmt: skip
     _, errors = await process.communicate()
-    if process.returncode:
+    if process.returncode or not foul_play_sets_ok():
+        FOUL_PLAY_SETS.unlink(missing_ok=True)
         sys.exit(f"\n{errors.decode(errors='replace')}\nFoul Play could not get its sets.")
 
 
