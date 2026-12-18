@@ -15,6 +15,8 @@ git clone https://github.com/carletonai/pokemon-battle-trainer
 cd pokemon-battle-trainer
 ```
 
+Everything else this README clones (Showdown, Foul Play, Metamon and the engine) goes inside this folder, where the code looks for it. Git ignores those folders.
+
 ## Download real battles
 
 ```bash
@@ -34,6 +36,8 @@ node pokemon-showdown start --no-security
 ```
 
 The first start takes a couple of minutes. It is ready when it prints `Worker 1 now listening on 0.0.0.0:8000`. Ignore the npm warnings and any REPL errors.
+
+This gets the newest Showdown. The results in this README were measured on commit 992df22, and [`parity.py`](#check-it-against-showdown) checks that a newer one still matches the fast engine.
 
 Then open a second terminal and `cd` into the `pokemon-battle-trainer` folder:
 
@@ -85,7 +89,7 @@ git clone https://github.com/UT-Austin-RPL/metamon
 cd metamon
 git checkout 0a00a75
 git apply ../metamon.patch
-python3.11 -m venv .venv
+python3.11 -m venv .venv   # with pyenv: PYENV_VERSION=3.11.16 python3.11 -m venv .venv
 .venv/bin/pip install --no-cache-dir -e . torch==2.8.0 https://github.com/Dao-AILab/flash-attention/releases/download/v2.8.3.post2/flash_attn-2.8.3.post2+cu12torch2.8cxx11abiTRUE-cp311-cp311-linux_x86_64.whl
 export METAMON_CACHE_DIR="$PWD/../data/metamon"
 .venv/bin/python -m metamon.rl.evaluate --eval_type heuristic --agent Minikazam --total_battles 30
@@ -93,11 +97,11 @@ export METAMON_CACHE_DIR="$PWD/../data/metamon"
 
 With the battle server running, the model plays 30 battles against Metamon's six built-in bots, which takes a minute or two. Use `--agent TaurosV0` for Metamon's strongest Gen 1 OU model.
 
-The patch adds an import that Metamon is missing. The pinned PyTorch and the flash-attn file are for TaurosV0: it needs flash-attn, which has no ready-made build for newer PyTorch. Keep the install as one command, or pip downloads a newer PyTorch first and then replaces it.
+The patch adds an import that Metamon is missing. The pinned PyTorch and the flash-attn file are for TaurosV0: it needs flash-attn, which has no ready-made build for newer PyTorch. Keep the install as one command, or pip downloads a newer PyTorch first and then replaces it. It unpacks several GB on the way: if `/tmp` is small, point `TMPDIR` at a folder on disk first.
 
 ## Build the fast engine
 
-The battle server plays about 2,000 turns a second, far too slow to train on. [pkmn/engine](https://github.com/pkmn/engine) plays Gen 1 hundreds of times faster, inside Python. Building it needs [Zig](https://ziglang.org) 0.18.0-dev.1708, a development build ([Linux download](https://ziglang.org/builds/zig-x86_64-linux-0.18.0-dev.1708+99ab0934a.tar.xz)), and has only been tried on Linux.
+The battle server plays about 2,000 turns a second, far too slow to train on. [pkmn/engine](https://github.com/pkmn/engine) plays Gen 1 hundreds of times faster, inside Python. Building it needs [Zig](https://ziglang.org) 0.18.0-dev.1708, a development build ([Linux download](https://ziglang.org/builds/zig-x86_64-linux-0.18.0-dev.1708+99ab0934a.tar.xz)), and has only been tried on Linux. Unpack it and put its folder on your `PATH`. ziglang.org can be slow and drops old development builds; the mirror `https://ziglang.freetls.fastly.net/zig-x86_64-linux-0.18.0-dev.1708+99ab0934a.tar.xz` serves the same file, whose SHA-256 is `0e0c5410bbf4bdc01db53d3e48c2089e255927434b8f3aedd22d936755dbf979`.
 
 ```bash
 git clone https://github.com/pkmn/engine
@@ -126,7 +130,7 @@ Each player sees only what Showdown would show them. `fast_env.py` explains the 
 python parity.py
 ```
 
-Showdown plays 2,000 battles and the fast engine replays them with the same teams, random numbers and choices. After every turn, the two must agree exactly on the battle and on what each player sees and may do. It takes about half a minute. Run it after updating Showdown or the engine. `python parity.py --help` lists the bigger checks.
+Showdown plays 2,000 battles and the fast engine replays them with the same teams, random numbers and choices. After every turn, the two must agree exactly on the battle and on what each player sees and may do. It takes about half a minute. Run it after updating Showdown or the engine. It uses the Showdown clone from [Run a battle](#run-a-battle), built: the first server start builds it, or run `node build` inside `pokemon-showdown`. `python parity.py --help` lists the bigger checks.
 
 ```bash
 python parity.py --ou
@@ -143,7 +147,7 @@ pip install torch
 python train.py
 ```
 
-It plays 1,024 battles at once and prints a line after every round. Stop it with Ctrl-C whenever you like: it saves to `data/player.pt` and carries on from there next time. Use a machine with an NVIDIA GPU.
+It plays 1,024 battles at once and prints a line after every round. Stop it with Ctrl-C whenever you like: it saves to `data/player.pt` and carries on from there next time. Use a machine with an NVIDIA GPU. It has been run with Python 3.14 and PyTorch 2.15 and 2.16.
 
 With the battle server running, see how it does:
 
@@ -192,7 +196,7 @@ The [pkmn.ai arena](https://pkmn.ai/arena/rules/) runs each bot as a program on 
 bash bundle.sh data/player-ou.pt
 ```
 
-That writes `dist/player-aarch64-apple-darwin.tar.zst`, about 26 MiB, with its own Python inside. To try it on a Linux PC, `bash bundle.sh data/player-ou.pt x86_64-unknown-linux-gnu` builds the same thing there, and `dist/x86_64-unknown-linux-gnu/run` plays one battle on its input and output.
+Run it inside the activated `.venv`, since it uses PyTorch to read the network; it also needs `curl` and `unzip`. That writes `dist/player-aarch64-apple-darwin.tar.zst`, about 26 MiB, with its own Python inside. To try it on a Linux PC, `bash bundle.sh data/player-ou.pt x86_64-unknown-linux-gnu` builds the same thing there, and `dist/x86_64-unknown-linux-gnu/run` plays one battle on its input and output.
 
 ### Get a rating
 
