@@ -95,7 +95,13 @@ async def fetch_foul_play_sets() -> None:
         cwd=FOUL_PLAY_DIR,
         stderr=asyncio.subprocess.PIPE,
     )  # fmt: skip
-    _, errors = await process.communicate()
+    try:
+        _, errors = await asyncio.wait_for(process.communicate(), 60)
+    except TimeoutError:
+        errors = b"The download took more than a minute."
+    finally:
+        if process.returncode is None:  # too slow, or we are being stopped early
+            process.kill()
     if process.returncode or not foul_play_sets_ok():
         FOUL_PLAY_SETS.unlink(missing_ok=True)
         sys.exit(f"\n{errors.decode(errors='replace')}\nFoul Play could not get its sets.")

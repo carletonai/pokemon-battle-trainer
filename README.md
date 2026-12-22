@@ -37,7 +37,7 @@ node pokemon-showdown start --no-security
 
 The first start takes a couple of minutes. It is ready when it prints `Worker 1 now listening on 0.0.0.0:8000`. Ignore the npm warnings and any REPL errors.
 
-This gets the newest Showdown. The results in this README were measured on commit 992df22be (December 2026), and [`parity.py`](#check-it-against-showdown) checks that a newer one still matches the fast engine.
+This gets the newest Showdown. The results in this README were measured on commit `992df22beea6b6338e2a3f939b4e1f00c7625109` (December 2026), and [`parity.py`](#check-it-against-showdown) checks that a newer one still matches the fast engine.
 
 Then open a second terminal and `cd` into the `pokemon-battle-trainer` folder:
 
@@ -93,6 +93,7 @@ python3.11 -m venv .venv   # with pyenv, name a 3.11 you have: PYENV_VERSION=3.1
 .venv/bin/pip install --no-cache-dir -e . torch==2.8.0 https://github.com/Dao-AILab/flash-attention/releases/download/v2.8.3.post2/flash_attn-2.8.3.post2+cu12torch2.8cxx11abiTRUE-cp311-cp311-linux_x86_64.whl
 export METAMON_CACHE_DIR="$PWD/../data/metamon"
 .venv/bin/python -m metamon.rl.evaluate --eval_type heuristic --agent Minikazam --total_battles 30
+cd ..
 ```
 
 With the battle server running, the model plays 30 battles against Metamon's six built-in bots, which takes a minute or two. Use `--agent TaurosV0` for Metamon's strongest Gen 1 OU model.
