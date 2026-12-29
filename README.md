@@ -189,6 +189,8 @@ python train.py --ou --width 192 --layers 6 --teacher data/player-ou.pt --out da
 python ou_arena.py --opponent TaurosV0 --checkpoint data/player-ou-192.pt
 ```
 
+Each time it stops gaining, run the first line again with smaller steps: `--lr 1e-4`, then `3e-5`, `1e-5` and `3e-6`. The last three took the network alone from 52.6% (2,400 battles) to 61.7% (4,800) against TaurosV0, in 1.3 billion steps or about five days on an NVIDIA A16. With the look-ahead it won 62.9% of 2,400. That is too close to 61.7% to say the look-ahead still helps a network this strong.
+
 ## Enter the arena
 
 The [pkmn.ai arena](https://pkmn.ai/arena/rules/) runs each bot as a program on a Mac with no internet: it reads Showdown's lines and writes its choices. `agent.py` is the Player in that form. It needs only numpy, because PyTorch is too big for the arena's size limit. `bundle.sh` also builds the fast engine for the Mac, for the look-ahead, so it needs Zig, the fast engine and the teams as above. Should that library not load there, the agent plays the network alone.
